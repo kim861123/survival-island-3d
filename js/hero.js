@@ -232,6 +232,17 @@ export function createHero() {
   }
 
   const tools = {
+    stick: (() => {
+      const g = new THREE.Group();
+      const st = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.038, 1.1, 6), WOOD);
+      st.rotation.x = Math.PI / 2;
+      st.position.z = 0.4;
+      g.add(st);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), WOOD);
+      knob.position.z = 0.96;
+      g.add(knob);
+      return g;
+    })(),
     axe: makeAxe(),
     spear: makeSpear(),
     rod: makeRod(),
@@ -262,8 +273,8 @@ export function createHero() {
   };
 
   function setTool(name) {
-    state.tool = name && tools[name] ? name : null;
-    for (const k of Object.keys(tools)) tools[k].visible = (k === state.tool);
+    state.tool = name && tools[name] && name !== 'stick' ? name : null;
+    for (const k of Object.keys(tools)) tools[k].visible = state.tool ? (k === state.tool) : (k === 'stick');
   }
   setTool(null);
 
