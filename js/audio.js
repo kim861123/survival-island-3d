@@ -181,6 +181,22 @@ export class SoundEngine {
       case 'crackle':
         this.noise(0.03, 'bandpass', 1800, 0.18, 600, 0, 3);
         break;
+      case 'growl':
+        // 멧돼지 낮은 으르렁
+        this.tone(72, 'sawtooth', 0.55, 0.28, 46);
+        this.tone(54, 'sawtooth', 0.6, 0.2, 38, 0.18);
+        this.noise(0.5, 'lowpass', 320, 0.3, 140, 0, 2);
+        break;
+      case 'snort':
+        this.noise(0.12, 'bandpass', 420, 0.35, 260, 0, 1.5);
+        this.tone(140, 'sawtooth', 0.12, 0.14, 90, 0.02);
+        break;
+      case 'ship':
+        // 구조선 기적
+        this.tone(110, 'sine', 0.9, 0.3, null, 0);
+        this.tone(165, 'sine', 0.9, 0.22, null, 0);
+        this.tone(110, 'sine', 0.7, 0.24, null, 0.55);
+        break;
       default: break;
     }
   }

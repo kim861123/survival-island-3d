@@ -272,6 +272,8 @@ export function makeBuilding(type) {
     case 'shelter': return makeShelter();
     case 'workbench': return makeWorkbench();
     case 'collector': return makeCollector();
+    case 'farm': return makeFarm();
+    case 'beacon': return makeBeacon();
     case 'raft': return makeRaft();
     default: return makeCampfire();
   }
@@ -626,6 +628,259 @@ function makeRaft() {
     g.position.y = Math.sin(t * 1.25) * 0.09;
     g.rotation.z = Math.sin(t * 0.9) * 0.025;
     g.rotation.x = Math.sin(t * 1.1 + 1) * 0.02;
+  };
+  return g;
+}
+
+// ─────────────────────────────────────────────────────────────
+//  V0.3 신규 건물: 텃밭 · 봉화대 · 야생 멧돼지
+// ─────────────────────────────────────────────────────────────
+function makeFarm() {
+  const g = new THREE.Group();
+  const soilMat = mat('soil', { color: 0x6b4423, roughness: 1 });
+  const soilDark = mat('soilDark', { color: 0x53331a, roughness: 1 });
+  // 흙밭 3이랑
+  for (let r = 0; r < 3; r++) {
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.26, 0.56), r % 2 ? soilMat : soilDark);
+    bed.position.set(0, 0.16, -0.72 + r * 0.72);
+    g.add(bed);
+  }
+  // 나무 테두리
+  for (const z of [-1.12, 1.12]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.14, 0.12), MATS.woodDark());
+    rail.position.set(0, 0.22, z);
+    g.add(rail);
+  }
+  // 작물 (싱싱한 잎 + 열매)
+  const berries = [];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) {
+      const x = -0.9 + c * 0.6, z = -0.72 + r * 0.72;
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.34, 5), mat('sproutStem', { color: 0x3f8f36, roughness: 0.9 }));
+      stem.position.set(x, 0.44, z);
+      g.add(stem);
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2 + r;
+        const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.34, 5), k % 2 ? MATS.bushLight() : MATS.bush());
+        leaf.position.set(x + Math.cos(a) * 0.12, 0.56, z + Math.sin(a) * 0.12);
+        leaf.rotation.set(Math.sin(a) * 0.7, 0, -Math.cos(a) * 0.7);
+        g.add(leaf);
+      }
+      if ((r + c) % 2 === 0) {
+        for (let b = 0; b < 2; b++) {
+          const berry = new THREE.Mesh(new THREE.SphereGeometry(0.075, 6, 5), MATS.berry());
+          berry.position.set(x + (b ? 0.1 : -0.09), 0.5 + b * 0.05, z + (b ? 0.08 : -0.06));
+          g.add(berry);
+          berries.push(berry);
+        }
+      }
+    }
+  }
+  // 허수아비
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 1.5, 6), MATS.barkDark());
+  pole.position.set(1.02, 0.85, -0.95);
+  g.add(pole);
+  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.8, 6), MATS.barkDark());
+  arm.rotation.z = Math.PI / 2;
+  arm.position.set(1.02, 1.32, -0.95);
+  g.add(arm);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), MATS.thatch());
+  head.position.set(1.02, 1.58, -0.95);
+  g.add(head);
+  const hat = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.2, 8), MATS.thatch());
+  hat.position.set(1.02, 1.76, -0.95);
+  g.add(hat);
+  shadow(g);
+  g.userData.update = (dt, t) => {
+    g.rotation.z = Math.sin(t * 0.9) * 0.006;
+  };
+  g.userData.setRuined = (ruined) => {
+    g.scale.set(ruined ? 0.94 : 1, 1, ruined ? 0.94 : 1);
+    berries.forEach(b => { b.visible = !ruined; });
+  };
+  return g;
+}
+
+function makeBeacon() {
+  const g = new THREE.Group();
+  // 돌 받침
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2;
+    const s = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), i % 2 ? MATS.stone() : MATS.stoneDark());
+    s.position.set(Math.cos(a) * 0.95, 0.18, Math.sin(a) * 0.95);
+    s.scale.y = 0.75;
+    s.rotation.set(a, a * 2, 0);
+    g.add(s);
+  }
+  // 받침대 판
+  const deck = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.9, 0.2, 12), MATS.woodDark());
+  deck.position.y = 0.42;
+  g.add(deck);
+  // 4개의 기둥이 흰빔을 받친다
+  for (const [x, z] of [[-0.42, -0.42], [0.42, -0.42], [-0.42, 0.42], [0.42, 0.42]]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 1.9, 6), MATS.woodDark());
+    post.position.set(x, 1.42, z);
+    g.add(post);
+  }
+  const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.5, 0.22, 10), MATS.wood());
+  tray.position.y = 2.42;
+  g.add(tray);
+  for (const y of [0.9, 1.6]) {
+    for (const [x, z, ry] of [[0, -0.44, 0], [0, 0.44, 0], [-0.44, 0, Math.PI / 2], [0.44, 0, Math.PI / 2]]) {
+      const cross = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.95, 5), MATS.wood());
+      cross.rotation.z = Math.PI / 2; cross.rotation.y = ry;
+      cross.position.set(x, y, z);
+      g.add(cross);
+    }
+  }
+  // 빈 화덕 장작 (불을 피우기 전)
+  const woodPile = new THREE.Group();
+  for (let i = 0; i < 4; i++) {
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.95, 6), i % 2 ? MATS.barkDark() : MATS.bark());
+    log.rotation.z = Math.PI / 2 - 0.35;
+    log.rotation.y = (i / 4) * Math.PI;
+    log.position.y = 2.62;
+    woodPile.add(log);
+  }
+  g.add(woodPile);
+  // 깃발 (먼 바다에서도 보이게)
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 2.0, 6), MATS.woodDark());
+  pole.position.set(0.62, 3.3, 0.62);
+  g.add(pole);
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.42), MATS.clothRed());
+  flag.position.set(0.97, 4.0, 0.62);
+  flag.rotation.y = 0.6;
+  g.add(flag);
+
+  // 불꽃 (lit일 때만 보임)
+  const fire = new THREE.Group();
+  fire.visible = false;
+  const fmats = [
+    new THREE.MeshBasicMaterial({ color: 0xff5a1a, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0xff9a2a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: 1.0, blending: THREE.AdditiveBlending, depthWrite: false }),
+  ];
+  const fdefs = [[0, 3.6, 0, 0.52, 1.5, 0], [-0.32, 3.25, 0.1, 0.32, 1.0, 1], [0.3, 3.25, -0.1, 0.3, 0.95, 2], [0.02, 3.15, 0.3, 0.27, 0.85, 1], [-0.05, 3.12, -0.3, 0.26, 0.8, 2]];
+  const flames = [];
+  for (const [x, y, z, r, h, mi] of fdefs) {
+    const f = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), fmats[mi]);
+    f.position.set(x, y, z);
+    f.userData = { bx: x, by: y, bz: z, r, h, ph: Math.random() * 6 };
+    fire.add(f); flames.push(f);
+  }
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false }));
+  glow.position.y = 2.95;
+  fire.add(glow);
+  const light = new THREE.PointLight(0xff9640, 0, 34, 1.7);
+  light.position.set(0, 3.9, 0);
+  fire.add(light);
+  // 연기 기둥
+  const N = 30;
+  const sp = new Float32Array(N * 3);
+  const seeds = [];
+  for (let i = 0; i < N; i++) seeds.push({ p: Math.random(), ox: (Math.random() - 0.5) * 0.6, oz: (Math.random() - 0.5) * 0.6, sp: 0.22 + Math.random() * 0.16 });
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  const smoke = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xb8b0a4, size: 1.5, map: softDotTexture(), transparent: true, opacity: 0.55, depthWrite: false, alphaTest: 0.02 }));
+  smoke.frustumCulled = false;
+  fire.add(smoke);
+  g.add(fire);
+  shadow(g, true, true);
+  fire.traverse(o => { if (o.isMesh) o.castShadow = false; });
+  let lit = false;
+  g.userData.setLit = (on) => {
+    lit = !!on;
+    fire.visible = lit;
+  };
+  g.userData.isLit = () => lit;
+  g.userData.update = (dt, t, night) => {
+    if (!lit) return;
+    for (const f of flames) {
+      const u = f.userData;
+      const k = 0.84 + 0.26 * Math.sin(t * 8.4 + u.ph) + 0.12 * Math.sin(t * 16 + u.ph * 2);
+      f.scale.set(0.92 + 0.1 * Math.sin(t * 10 + u.ph), k, 0.92 + 0.1 * Math.cos(t * 12 + u.ph));
+      f.position.y = u.by + (k - 1) * u.h * 0.32;
+    }
+    glow.scale.setScalar(1 + 0.14 * Math.sin(t * 11));
+    light.intensity = (30 + (night || 0) * 90) * (0.9 + 0.1 * Math.sin(t * 12.7) * Math.sin(t * 6.9));
+    const arr = smoke.geometry.attributes.position.array;
+    seeds.forEach((s, i) => {
+      const u = (t * s.sp + s.p) % 1;
+      arr[i * 3] = s.ox * (1 + u * 5) + Math.sin(t * 0.8 + i) * 0.2 * u * 3;
+      arr[i * 3 + 1] = 3.7 + u * 9;
+      arr[i * 3 + 2] = s.oz * (1 + u * 5);
+    });
+    smoke.geometry.attributes.position.needsUpdate = true;
+  };
+  return g;
+}
+
+export function makeBoar() {
+  const g = new THREE.Group();
+  const fur = mat('boarFur', { color: 0x5a3d24, roughness: 0.95, flatShading: true, emissive: 0x2a180a, emissiveIntensity: 1 });
+  const furDark = mat('boarFurDark', { color: 0x3a2614, roughness: 1, flatShading: true, emissive: 0x1c0f06, emissiveIntensity: 1 });
+  const snoutMat = mat('boarSnout', { color: 0xb98a72, roughness: 0.85 });
+  const tuskMat = mat('boarTusk', { color: 0xfff3d8, roughness: 0.5 });
+  const body = new THREE.Group();
+  g.add(body);
+  // 몸통
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.78, 1.28), fur);
+  torso.position.y = 0.82;
+  body.add(torso);
+  const hump = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.26, 0.7), furDark);
+  hump.position.set(0, 1.26, -0.15);
+  body.add(hump);
+  // 머리 (+Z 방향이 앞)
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.62, 0.62), fur);
+  head.position.set(0, 0.86, 0.78);
+  body.add(head);
+  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.32, 0.32), snoutMat);
+  snout.position.set(0, 0.72, 1.16);
+  body.add(snout);
+  // 엄니
+  for (const x of [-0.14, 0.14]) {
+    const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.26, 5), tuskMat);
+    tusk.position.set(x, 0.82, 1.18);
+    tusk.rotation.x = -0.9;
+    tusk.rotation.z = x > 0 ? -0.3 : 0.3;
+    body.add(tusk);
+  }
+  // 귀
+  for (const x of [-0.24, 0.24]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 4), furDark);
+    ear.position.set(x, 1.22, 0.7);
+    ear.rotation.x = -0.15;
+    body.add(ear);
+  }
+  // 밤에도 보이는 노란 눈
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffe14a });
+  for (const x of [-0.2, 0.2]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 5), eyeMat);
+    eye.position.set(x, 0.96, 1.05);
+    body.add(eye);
+  }
+  // 다리 4개
+  const legs = [];
+  for (const [x, z] of [[-0.3, 0.44], [0.3, 0.44], [-0.3, -0.44], [0.3, -0.44]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.07, 0.46, 6), furDark);
+    leg.position.set(x, 0.23, z);
+    body.add(leg);
+    legs.push(leg);
+  }
+  // 꼬리
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.02, 0.34, 5), furDark);
+  tail.position.set(0, 1.0, -0.72);
+  tail.rotation.x = -0.7;
+  body.add(tail);
+  shadow(g);
+  let phase = 0;
+  g.userData.update = (dt, t, moving, speed = 1) => {
+    if (moving) phase += dt * (6 + speed * 2.4);
+    const sw = moving ? Math.sin(phase) * 0.7 : 0;
+    legs[0].rotation.x = sw; legs[1].rotation.x = -sw;
+    legs[2].rotation.x = -sw; legs[3].rotation.x = sw;
+    body.position.y = moving ? Math.abs(Math.sin(phase)) * 0.07 : Math.sin(t * 2) * 0.02;
+    body.rotation.z = moving ? Math.sin(phase) * 0.05 : 0;
   };
   return g;
 }

@@ -111,6 +111,8 @@ export const ITEM_META = {
   canned:     { name: '통조림', icon: 'canned', food: { hunger: 30, thirst: 4,  sanity: 5 } },
   water:      { name: '물',     icon: 'water',  food: { thirst: 34 } },
   bamboo:     { name: '대나무', icon: 'bamboo' },
+  meat:       { name: '멧돼지 고기', icon: 'meat' }, // 날고기 — 모닥불에 구워야 해요
+  cookedMeat: { name: '구운 고기',  icon: 'cookedMeat', food: { hunger: 52, health: 16, sanity: 8 } },
 };
 
 export const BUILDINGS = {
@@ -138,6 +140,20 @@ export const BUILDINGS = {
     cost: { wood: 6, leaf: 4, cloth: 1 },
     action: '물 받기',
   },
+  farm: {
+    name: '텃밭', icon: 'farm', radius: 1.9,
+    desc: '매일 아침 열매를 수확하는 자급자족 텃밭',
+    cost: { wood: 4, leaf: 4, fiber: 4 },
+    action: '수확 (매일 아침)',
+    unlockStage: 1,
+  },
+  beacon: {
+    name: '봉화대', icon: 'beacon', radius: 2.0,
+    desc: '밤에 불을 피워 먼 바다의 구조선에 신호를 보내는 봉화대',
+    cost: { wood: 12, stone: 6, cloth: 3, rope: 3 },
+    action: '봉화 피우기 (밤)',
+    unlockStage: 2,
+  },
   raft: {
     name: '탈출 뗏목', icon: 'raft', radius: 2.7,
     desc: '부두 끝에서 3단계로 건조하는 탈출용 뗏목',
@@ -152,7 +168,7 @@ export const BUILDINGS = {
   },
 };
 
-export const BUILD_ORDER = ['campfire', 'shelter', 'workbench', 'collector', 'raft'];
+export const BUILD_ORDER = ['campfire', 'shelter', 'workbench', 'collector', 'farm', 'beacon', 'raft'];
 
 // 제작 레시피
 export const RECIPES = [
@@ -164,7 +180,7 @@ export const RECIPES = [
   { id: 'rod',      name: '낚싯대',  icon: 'rod',    out: { tool: 'rod' },    cost: { wood: 2, rope: 2 }, needsBench: true, desc: '연못에서 물고기를 낚을 수 있어요' },
 ];
 
-// 목표 체인
+// 목표 체인 — 앞의 6개는 초반 안내용. 이후는 엔딩 패널(탈출·구조·낙원)로 바뀐다.
 export const GOALS = [
   { id: 'drift',   text: '해변에 떠밀려 온 표류물 열기', kind: 'flag', key: 'driftOpened', n: 1 },
   { id: 'fire',    text: '모닥불 짓기',                 kind: 'building', building: 'campfire' },
@@ -172,9 +188,109 @@ export const GOALS = [
   { id: 'bench',   text: '작업대 짓기',                 kind: 'building', building: 'workbench' },
   { id: 'tools',   text: '돌도끼와 창 제작하기',        kind: 'tools', tools: ['axe', 'spear'] },
   { id: 'collect', text: '빗물 수집기 짓기',            kind: 'building', building: 'collector' },
-  { id: 'raft',    text: '부두에서 탈출 뗏목 완성하기', kind: 'building', building: 'raft', stage: 3 },
-  { id: 'escape',  text: '뗏목을 타고 섬을 탈출하기',   kind: 'flag', key: 'escaped', n: 1 },
 ];
+
+// ─────────────────────────────────────────────────────────────
+//  V0.3 성장 단계 (오직 행동·성취로만 오른다 — 일수/시간 경과로는 절대 오르지 않음)
+// ─────────────────────────────────────────────────────────────
+export const STAGES = [
+  {
+    id: 'castaway', name: '표류자', icon: 'pin',
+    desc: '아무것도 없는 해변에서 시작한다. 불도, 물도, 잠자리도 없다.',
+    needs: [],
+  },
+  {
+    id: 'survivor', name: '생존자', icon: 'fire', unlock: ['farm'],
+    desc: '표류물과 모닥불로 첫날 밤을 버텨 냈다.',
+    needs: [
+      { text: '표류물 1개 열기', test: s => (s.driftOpened || 0) >= 1 },
+      { text: '모닥불 짓기',     test: s => s.buildings.some(b => b.type === 'campfire') },
+    ],
+  },
+  {
+    id: 'explorer', name: '탐험가', icon: 'axe', unlock: ['beacon'],
+    desc: '도구를 만들고 섬에 자리를 잡았다. 이제 먼 바다에 신호를 보낼 수 있다.',
+    needs: [
+      { text: '야자수 쉘터 짓기', test: s => s.buildings.some(b => b.type === 'shelter') },
+      { text: '작업대 짓기',     test: s => s.buildings.some(b => b.type === 'workbench') },
+      { text: '돌도끼·창 제작',  test: s => s.tools.axe && s.tools.spear },
+      { text: '빗물 수집기 짓기', test: s => s.buildings.some(b => b.type === 'collector') },
+    ],
+  },
+  {
+    id: 'pioneer', name: '개척자', icon: 'farm', unlock: ['paradise'],
+    desc: '농사와 사냥으로 자급자족을 시작했다. 이 섬에 남을 자격을 얻었다.',
+    needs: [
+      { text: '텃밭 짓기',       test: s => s.buildings.some(b => b.type === 'farm') },
+      { text: '낚싯대 제작',     test: s => !!s.tools.rod },
+      { text: '요리 1회',        test: s => (s.statsLife.cooked || 0) >= 1 },
+      { text: '멧돼지 격퇴 1회', test: s => (s.statsLife.boars || 0) >= 1 },
+    ],
+  },
+  {
+    id: 'settler', name: '정착민', icon: 'shelter',
+    desc: '수확과 요리가 생활이 되었다. 섬의 리듬에 몸이 익었다.',
+    needs: [
+      { text: '텃밭 수확 3회',   test: s => (s.statsLife.harvests || 0) >= 3 },
+      { text: '요리 5회',        test: s => (s.statsLife.cooked || 0) >= 5 },
+      { text: '표류물 3개 열기', test: s => (s.driftOpened || 0) >= 3 },
+    ],
+  },
+  {
+    id: 'master', name: '섬의 주인', icon: 'crown',
+    desc: '이 섬의 모든 것을 손에 넣었다. 이제 무엇을 할지는 오직 당신의 선택이다.',
+    needs: [
+      { text: '건물 5종 짓기',    test: s => new Set(s.buildings.filter(b => b.type !== 'raft').map(b => b.type)).size >= 5 },
+      { text: '숙련도 Lv.3 달성', test: s => ['chop', 'mine', 'fish'].some(k => masteryLevel(k, s.mastery[k] || 0) >= 3) },
+      { text: '엔딩 1개 달성',    test: s => Object.values(s.endings || {}).some(Boolean) },
+    ],
+  },
+];
+
+// ─────────────────────────────────────────────────────────────
+//  V0.3 다중 엔딩 — 모두 행동과 선택으로 도달한다 (시간 경과 트리거 없음)
+// ─────────────────────────────────────────────────────────────
+export const ENDINGS = {
+  escape: {
+    name: '탈출 엔딩', icon: 'raft', emoji: '⛵',
+    title: '뗏목을 타고 섬을 떠났어요!',
+    desc: '직접 만든 뗏목을 타고 넓은 바다로 나아갔어요. 섬에서의 모험은 계속 이어갈 수 있어요.',
+  },
+  rescue: {
+    name: '구조 엔딩', icon: 'ship', emoji: '🚢',
+    title: '봉화를 보고 구조선이 달려왔어요!',
+    desc: '밤하늘을 밝힌 봉화를 본 구조선이 섬에 닿았어요. 타고 떠날지, 남을지 선택했고 당신은 구조선에 올랐어요.',
+  },
+  paradise: {
+    name: '낙원 엔딩', icon: 'house', emoji: '🏝️',
+    title: '이제 이 섬이 당신의 집이에요',
+    desc: '불·물·잠자리·텃밭·작업대를 갖춘 자급자족의 섬. 남기로 한 선택이 이곳을 낙원으로 만들었어요.',
+  },
+};
+
+// ─────────────────────────────────────────────────────────────
+//  V0.3 숙련도 (행동만큼 오른다. 레벨업 thresholds[i] = 다음 레벨까지 필요한 누적 횟수)
+// ─────────────────────────────────────────────────────────────
+export const MASTERY = {
+  chop: { name: '벌목', icon: 'axe', thresholds: [5, 14, 28, 48], bonus: '목재 추가 획득 +16% / 타격 속도 +7%' },
+  mine: { name: '채석', icon: 'stone', thresholds: [5, 14, 28, 48], bonus: '돌 추가 획득 +16% / 타격 속도 +7%' },
+  fish: { name: '낚시', icon: 'fish', thresholds: [2, 5, 10, 18], bonus: '낚시 성공 +4% / 한 번에 2마리 +12%' },
+};
+export function masteryLevel(kind, xp) {
+  const th = MASTERY[kind].thresholds;
+  let lv = 1;
+  for (const t of th) if (xp >= t) lv++;
+  return lv;
+}
+export function masteryProgress(kind, xp) {
+  const th = MASTERY[kind].thresholds;
+  const lv = masteryLevel(kind, xp);
+  const prev = lv <= 1 ? 0 : th[lv - 2];
+  const next = lv - 1 < th.length ? th[lv - 1] : null;
+  const cur = xp - prev;
+  const span = next == null ? 1 : next - prev;
+  return { lv, cur, span, next, pct: next == null ? 100 : Math.min(100, Math.round(cur / span * 100)) };
+}
 
 export const WEATHER = {
   sunny:  { name: '맑음',  icon: 'sun' },
@@ -200,7 +316,7 @@ export function newState() {
     hour: 7.2,
     weather: 'sunny',
     stats: { health: 100, hunger: 82, thirst: 74, stamina: 100, warmth: 78, sanity: 86 },
-    inv: { wood: 0, stone: 0, leaf: 0, fiber: 0, rope: 0, cloth: 0, berry: 2, coconut: 1, fish: 0, cookedFish: 0, canned: 0, water: 1, bamboo: 0 },
+    inv: { wood: 0, stone: 0, leaf: 0, fiber: 0, rope: 0, cloth: 0, berry: 2, coconut: 1, fish: 0, cookedFish: 0, canned: 0, water: 1, bamboo: 0, meat: 0, cookedMeat: 0 },
     tools: { axe: false, spear: false, rod: false, torch: false },
     equipped: null,
     equippedAt: 0,
@@ -214,7 +330,14 @@ export function newState() {
     escaped: 0,
     muted: false,
     chosenGoal: null,
-    statsLife: { chopped: 0, mined: 0, built: 0, days: 1 },
+    statsLife: { chopped: 0, mined: 0, built: 0, days: 1, cooked: 0, harvests: 0, boars: 0, raids: 0 },
+    // ── V0.3 (기존 V0.2 세이브에는 없음 → 기본값으로 채워진다) ──
+    stage: 0,
+    endings: { escape: 0, rescue: 0, paradise: 0 },
+    mastery: { chop: 0, mine: 0, fish: 0 },
+    rescueShip: 0,
+    lastRaidNight: 0,
+    raidMiss: 0,
     savedAt: 0,
   };
 }
@@ -230,10 +353,20 @@ export function sanitizeState(s) {
     out.tools = { ...base.tools, ...(s.tools || {}) };
     out.hero = { ...base.hero, ...(s.hero || {}) };
     out.statsLife = { ...base.statsLife, ...(s.statsLife || {}) };
+    out.endings = { ...base.endings, ...(s.endings || {}) };
+    out.mastery = { ...base.mastery, ...(s.mastery || {}) };
     if (!Array.isArray(out.buildings)) out.buildings = [];
     out.buildings = out.buildings.filter(b => b && BUILDINGS[b.type]);
     out.day = Math.max(1, Math.floor(out.day || 1));
     out.hour = clamp(Number(out.hour) || 7, 0, 24);
+    out.stage = clamp(Math.floor(Number(out.stage) || 0), 0, STAGES.length - 1);
+    out.goalIndex = clamp(Math.floor(Number(out.goalIndex) || 0), 0, GOALS.length);
+    out.rescueShip = out.rescueShip ? 1 : 0;
+    out.lastRaidNight = Math.floor(Number(out.lastRaidNight) || 0);
+    out.raidMiss = Math.max(0, Math.floor(Number(out.raidMiss) || 0));
+    for (const k of Object.keys(out.endings)) out.endings[k] = out.endings[k] ? 1 : 0;
+    for (const k of Object.keys(out.mastery)) out.mastery[k] = Math.max(0, Math.floor(Number(out.mastery[k]) || 0));
+    for (const k of Object.keys(out.statsLife)) out.statsLife[k] = Math.max(0, Math.floor(Number(out.statsLife[k]) || 0));
     for (const k of Object.keys(out.stats)) out.stats[k] = clamp(Number(out.stats[k]) || 0, 0, 100);
     for (const k of Object.keys(out.inv)) out.inv[k] = Math.max(0, Math.floor(Number(out.inv[k]) || 0));
     return out;
