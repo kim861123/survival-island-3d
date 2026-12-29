@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0d4a61">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="description" content="무인도에서 살아남기 — 아무것도 없는 섬에서 시작해, 모든 것을 만들어라. Three.js 3D 생존·건설 웹게임.">
+<title>무인도에서 살아남기 · SURVIVAL ISLAND</title>
+<link rel="stylesheet" href="./css/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.min.js",
+  "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js"
+} }
+</script>
+</head>
+<body>
+
+<!-- ══════════ SVG 아이콘 스프라이트 ══════════ -->
+<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5C8 17.5 3 13.7 3 8.9 3 6.2 5.1 4 7.8 4c1.7 0 3.3.9 4.2 2.4C12.9 4.9 14.5 4 16.2 4 18.9 4 21 6.2 21 8.9c0 4.8-5 8.6-9 11.6z" fill="#ff5f6b" stroke="#8c1d28" stroke-width="1.3"/><path d="M7.5 7.5c-1 .3-1.8 1.2-2 2.3" stroke="#ffd0d4" stroke-width="1.4" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-food" viewBox="0 0 24 24"><g transform="rotate(-45 12 12)"><ellipse cx="9.2" cy="12" rx="6.6" ry="5" fill="#f0a03a" stroke="#7d4a12" stroke-width="1.3"/><rect x="14.2" y="10.6" width="6" height="2.8" rx="1.4" fill="#fff3dc" stroke="#7d4a12" stroke-width="1.2"/><circle cx="19.8" cy="10.2" r="1.8" fill="#fff3dc" stroke="#7d4a12" stroke-width="1.1"/><circle cx="19.8" cy="13.8" r="1.8" fill="#fff3dc" stroke="#7d4a12" stroke-width="1.1"/></g><ellipse cx="7.4" cy="8.6" rx="2.2" ry="1" fill="#ffe0a8" transform="rotate(-45 7.4 8.6)"/></symbol>
+  <symbol id="i-water" viewBox="0 0 24 24"><path d="M12 3.2S5.6 10.6 5.6 15.1a6.4 6.4 0 0 0 12.8 0C18.4 10.6 12 3.2 12 3.2z" fill="#5fd4ff" stroke="#146b9c" stroke-width="1.3"/><path d="M9 15.5c.2-1.8 1-3.4 2.2-4.8" stroke="#d8f6ff" stroke-width="1.7" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.5 2.5L5 13.2h5.6L9.4 21.5 19 10.2h-5.6z" fill="#c6f15a" stroke="#4f7a12" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-thermo" viewBox="0 0 24 24"><rect x="10.4" y="2.8" width="3.2" height="12" rx="1.6" fill="#fff" stroke="#8a3d12" stroke-width="1.3"/><circle cx="12" cy="17" r="3.6" fill="#ff8a3c" stroke="#8a3d12" stroke-width="1.3"/><rect x="11.4" y="9" width="1.2" height="7" fill="#ff8a3c"/></symbol>
+  <symbol id="i-brain" viewBox="0 0 24 24"><path d="M11.5 4.5C9.5 3 6 4 5.5 7c-1.8.6-2.5 2.8-1.3 4.3-.8 1.8.4 3.9 2.4 4.2.4 1.8 2.3 2.9 4 2.3.4.2.9.2 1.4 0V4.7c-.2 0-.4-.1-.5-.2z" fill="#d4a6ff" stroke="#5b2a8c" stroke-width="1.3" stroke-linejoin="round"/><path d="M12.5 4.5C14.5 3 18 4 18.5 7c1.8.6 2.5 2.8 1.3 4.3.8 1.8-.4 3.9-2.4 4.2-.4 1.8-2.3 2.9-4 2.3-.4.2-.9.2-1.4 0V4.7c.2 0 .4-.1.5-.2z" fill="#c08cf5" stroke="#5b2a8c" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><g transform="rotate(-20 12 12)"><rect x="3.5" y="8.5" width="16.5" height="7" rx="1.5" fill="#a9763e" stroke="#5c3a17" stroke-width="1.3"/><ellipse cx="19.3" cy="12" rx="2.5" ry="3.5" fill="#e6bd80" stroke="#5c3a17" stroke-width="1.2"/><ellipse cx="19.3" cy="12" rx="1.1" ry="1.7" fill="none" stroke="#a9763e" stroke-width="1"/><path d="M6 10.6h8M6 13.4h6" stroke="#7c5629" stroke-width="1"/></g></symbol>
+  <symbol id="i-stone" viewBox="0 0 24 24"><path d="M4 16.5l3-8 6-3 5 4 2 7-6 3.5-7-1z" fill="#a3acb4" stroke="#4d565e" stroke-width="1.3" stroke-linejoin="round"/><path d="M7 8.5l5 2.5 4-1.5M12 11v6" stroke="#6e7880" stroke-width="1.1" fill="none"/></symbol>
+  <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M4.5 19.5C4.5 11 10.5 4.5 20 4.5c0 9.5-6.5 15-15 15z" fill="#5cc04a" stroke="#245f1c" stroke-width="1.3" stroke-linejoin="round"/><path d="M6 18C9 13.5 13 9.5 17.5 7" stroke="#245f1c" stroke-width="1.2" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-fiber" viewBox="0 0 24 24"><path d="M6 20c1-5 4-8 4-13M10 20c1-5 3-8 3-12M14 20c1-4 2-6 4-9M17 19c1-2 2-3 3-4" stroke="#8a6f36" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M6 20c1-5 4-8 4-13M10 20c1-5 3-8 3-12M14 20c1-4 2-6 4-9M17 19c1-2 2-3 3-4" stroke="#e6cf92" stroke-width="1.7" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-rope" viewBox="0 0 24 24"><ellipse cx="12" cy="7.5" rx="7" ry="3" fill="none" stroke="#b88a40" stroke-width="2.6"/><ellipse cx="12" cy="12" rx="7" ry="3" fill="none" stroke="#d8b56a" stroke-width="2.6"/><ellipse cx="12" cy="16.5" rx="7" ry="3" fill="none" stroke="#c49a4e" stroke-width="2.6"/><path d="M19 12c1.5 2 1.5 4 .5 5.5" stroke="#8a6a34" stroke-width="1.8" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-cloth" viewBox="0 0 24 24"><path d="M4 7c3-2 5 2 8 0s5-2 8 0v10c-3 2-5-2-8 0s-5 2-8 0z" fill="#f0e4c4" stroke="#8a7440" stroke-width="1.3" stroke-linejoin="round"/><path d="M4 11c3-2 5 2 8 0s5-2 8 0" stroke="#c9b787" stroke-width="1" fill="none"/></symbol>
+  <symbol id="i-berry" viewBox="0 0 24 24"><circle cx="8.5" cy="14.5" r="4" fill="#e8404f" stroke="#7c1520" stroke-width="1.2"/><circle cx="15.5" cy="14.5" r="4" fill="#f25a63" stroke="#7c1520" stroke-width="1.2"/><circle cx="12" cy="9" r="3.6" fill="#e8404f" stroke="#7c1520" stroke-width="1.2"/><path d="M12 5.5c.5-2 2-2.8 3.5-2.5-.5 1.8-1.8 2.8-3.5 2.5z" fill="#4da83e" stroke="#24561a" stroke-width="1"/></symbol>
+  <symbol id="i-coconut" viewBox="0 0 24 24"><circle cx="12" cy="12.5" r="8.2" fill="#7a5228" stroke="#402810" stroke-width="1.3"/><circle cx="12" cy="12.5" r="5.2" fill="#fff4dc"/><circle cx="10" cy="11" r="1" fill="#7a5228"/><circle cx="14" cy="11" r="1" fill="#7a5228"/><circle cx="12" cy="14.5" r="1" fill="#7a5228"/></symbol>
+  <symbol id="i-fish" viewBox="0 0 24 24"><path d="M3.5 12c3-4.5 8.5-5.5 12.5-2.5L20.5 6l-1 6 1 6-4.5-3.5C12 17.5 6.5 16.5 3.5 12z" fill="#5fb6e8" stroke="#1c5c85" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="11" r="1.1" fill="#123"/><path d="M11 12c1.5-1 3-1 4.5 0" stroke="#1c5c85" stroke-width="1" fill="none"/></symbol>
+  <symbol id="i-cookedFish" viewBox="0 0 24 24"><path d="M2.5 20.5L21.5 3.5" stroke="#7c5629" stroke-width="1.8" stroke-linecap="round"/><path d="M3.5 13c3-4.5 8.5-5.5 12.5-2.5l4-3.5-1 6 1 6-4-3.5C12 18.5 6.5 17.5 3.5 13z" fill="#d98c4a" stroke="#6e3a12" stroke-width="1.3" stroke-linejoin="round"/><circle cx="8" cy="12" r="1.1" fill="#2a1508"/></symbol>
+  <symbol id="i-canned" viewBox="0 0 24 24"><rect x="6" y="5" width="12" height="14" rx="2.5" fill="#c9d2da" stroke="#4b565f" stroke-width="1.3"/><rect x="6" y="8.5" width="12" height="7" fill="#e04f3a"/><ellipse cx="12" cy="5" rx="6" ry="1.8" fill="#e3e9ee" stroke="#4b565f" stroke-width="1.2"/><path d="M9 12h6M12 10v4" stroke="#ffe2c8" stroke-width="1.4"/></symbol>
+  <symbol id="i-bamboo" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="18" rx="2" fill="#8fc45a" stroke="#3f6b1c" stroke-width="1.3"/><path d="M9 8h6M9 12.5h6M9 17h6" stroke="#3f6b1c" stroke-width="1.4"/></symbol>
+  <symbol id="i-axe" viewBox="0 0 24 24"><path d="M5 20L15 9.5" stroke="#8a6234" stroke-width="3" stroke-linecap="round"/><path d="M11.5 5c2.6-1.8 6-1.5 8 1.1l-2.3 2.4c-1-1-2.5-1.2-3.7-.6l-3.4 3.4-3.1-3.1z" fill="#c3ccd4" stroke="#3f4750" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-spear" viewBox="0 0 24 24"><path d="M4 20L15.5 8.5" stroke="#8a6234" stroke-width="2.6" stroke-linecap="round"/><path d="M14 5.5l5 .6-.6 5-5.8 1.7-1.7-3.3z" fill="#b9c2ca" stroke="#3f4750" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rod" viewBox="0 0 24 24"><path d="M4 20C8 14 11 8 15 4" stroke="#8a6234" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M15 4c2 2.5 2.5 6 1.5 9.5" stroke="#e8eef2" stroke-width="1.1" fill="none"/><circle cx="16.5" cy="15" r="2" fill="#e84a3a" stroke="#7c1520" stroke-width="1"/></symbol>
+  <symbol id="i-torch" viewBox="0 0 24 24"><path d="M9 21l6-10" stroke="#8a6234" stroke-width="3" stroke-linecap="round"/><path d="M14 11c-2-2.5-1.5-5 1-7 0 2 1 2.5 2 1.5 1 2.5 1.5 4.5-1 6.5-1 .8-2.2 1-3 .5z" fill="#ff9a2a" stroke="#a63a0f" stroke-width="1.2"/><path d="M14.8 10c-.7-1.2-.5-2.4.5-3.4.3 1 .8 1.2 1.3.8.5 1.3.5 2.2-.5 3.1-.4.3-.9.1-1.3-.5z" fill="#ffe36a"/></symbol>
+  <symbol id="i-fire" viewBox="0 0 24 24"><path d="M12 21.5c-4 0-6.5-2.7-6.5-6 0-2.5 1.4-4 2.4-5.2.6 1.4 1.5 1.7 2 1.2C10.5 8 9.5 5 12.5 2.5c.2 2.6 1.6 3.6 2.8 5 1 1.2 3.2 2.8 3.2 7 0 3.8-2.5 7-6.5 7z" fill="#ff7a2a" stroke="#8f2c0e" stroke-width="1.3"/><path d="M12 20c-1.6 0-2.8-1.2-2.8-2.8 0-1.2.8-2 1.5-2.6.4.7 1 .8 1.4.4.6-1.2.2-2.6 1.6-3.8.1 1.4.8 2 1.4 2.8.5.7 1.2 1.4 1.2 3.2 0 1.6-1.4 2.8-4.3 2.8z" fill="#ffd84a"/></symbol>
+  <symbol id="i-shelter" viewBox="0 0 24 24"><path d="M2.5 13L12 4l9.5 9" stroke="#7c5629" stroke-width="2" fill="none" stroke-linejoin="round"/><path d="M4.5 13h15L12 6z" fill="#8fae4a" stroke="#4d6420" stroke-width="1.2"/><rect x="7" y="13" width="10" height="7" fill="#c99a55" stroke="#6b471f" stroke-width="1.3"/><rect x="10.2" y="15" width="3.6" height="5" fill="#5b3a1a"/></symbol>
+  <symbol id="i-workbench" viewBox="0 0 24 24"><rect x="3.5" y="9" width="17" height="3" rx="1" fill="#c99a55" stroke="#6b471f" stroke-width="1.3"/><path d="M5.5 12v8M18.5 12v8M7.5 17h9" stroke="#6b471f" stroke-width="2" stroke-linecap="round"/><path d="M8 7.5l4-4 1.5 1.5-1 1 3 3-1.5 1.5-3-3-1 1z" fill="#aab4bd" stroke="#3f4750" stroke-width="1.1"/></symbol>
+  <symbol id="i-collector" viewBox="0 0 24 24"><rect x="6" y="9.5" width="12" height="11" rx="1.5" fill="#a9763e" stroke="#5c3a17" stroke-width="1.3"/><path d="M5 9.5L12 5l7 4.5" fill="#3a86c8" stroke="#174a75" stroke-width="1.3" stroke-linejoin="round"/><path d="M12 12.5c-1.3 1.7-1.8 2.6-1.8 3.6a1.8 1.8 0 0 0 3.6 0c0-1-.5-1.9-1.8-3.6z" fill="#6fd0ff" stroke="#174a75" stroke-width="1"/></symbol>
+  <symbol id="i-raft" viewBox="0 0 24 24"><rect x="3" y="15.5" width="18" height="3.5" rx="1.5" fill="#b07a3c" stroke="#5c3a17" stroke-width="1.3"/><path d="M12 15V3" stroke="#6b471f" stroke-width="2"/><path d="M12 4.5c3 .5 5 2 5.5 4l-5.5 2z" fill="#f3ead0" stroke="#8a7440" stroke-width="1.2"/></symbol>
+  <symbol id="i-bag" viewBox="0 0 24 24"><rect x="4.5" y="7" width="15" height="13" rx="4" fill="#c98a45" stroke="#5f3a14" stroke-width="1.3"/><path d="M8.5 7c0-3 1.5-4.5 3.5-4.5S15.5 4 15.5 7" stroke="#5f3a14" stroke-width="2" fill="none"/><rect x="8" y="12" width="8" height="5" rx="1.5" fill="#8a5a22" stroke="#5f3a14" stroke-width="1.1"/><circle cx="12" cy="14.5" r="1" fill="#ffd98a"/></symbol>
+  <symbol id="i-hammer" viewBox="0 0 24 24"><path d="M4 20l9-9" stroke="#8a6234" stroke-width="2.8" stroke-linecap="round"/><path d="M10.5 5.5l4-2 4.5 4.5-2 4z" fill="#aab4bd" stroke="#3f4750" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-house" viewBox="0 0 24 24"><path d="M3.5 12L12 4l8.5 8" stroke="#7c5629" stroke-width="2.2" fill="none" stroke-linejoin="round"/><path d="M6 11.5V20h12v-8.5" fill="#e8c88a" stroke="#6b471f" stroke-width="1.3" stroke-linejoin="round"/><rect x="10" y="14" width="4" height="6" fill="#7c5629"/></symbol>
+  <symbol id="i-rest" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" fill="#ffe08a" stroke="#7a5a12" stroke-width="1.3"/><path d="M15 5h4l-4 4h4" stroke="#7a5a12" stroke-width="1.4" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2z" fill="#e8d9a8" stroke="#6b471f" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 4v14M15 6v14" stroke="#6b471f" stroke-width="1"/><circle cx="12" cy="11" r="1.6" fill="#e8404f"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="#ffd43a" stroke="#a6740c" stroke-width="1.3"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8" stroke="#ffb01f" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.5h10.5a3.8 3.8 0 0 0 .5-7.6A5.5 5.5 0 0 0 7.3 9.7 4.5 4.5 0 0 0 7 18.5z" fill="#e6eef5" stroke="#6b7d8c" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7 14.5h10a3.5 3.5 0 0 0 .5-7A5 5 0 0 0 7.5 6.5 4 4 0 0 0 7 14.5z" fill="#cfdbe6" stroke="#5a6c7c" stroke-width="1.3"/><path d="M8.5 17l-1 3M12.5 17l-1 3M16.5 17l-1 3" stroke="#4aa8e8" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="#ffd98a" stroke="#6b471f" stroke-width="1.3" stroke-linejoin="round"/><path d="M15 9c1.5 1.5 1.5 4.5 0 6M17.5 6.5c3 3 3 8 0 11" stroke="#ffd98a" stroke-width="1.8" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="#ffd98a" stroke="#6b471f" stroke-width="1.3" stroke-linejoin="round"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5" stroke="#ff8a7a" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="#ffd98a" stroke-width="2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="#ffd98a" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-goal" viewBox="0 0 24 24"><rect x="5" y="4.5" width="14" height="16" rx="2" fill="#e8c88a" stroke="#6b471f" stroke-width="1.3"/><rect x="8.5" y="2.5" width="7" height="4" rx="1.2" fill="#a9763e" stroke="#5c3a17" stroke-width="1.2"/><path d="M8.5 10h7M8.5 13.5h7M8.5 17h4.5" stroke="#6b471f" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 1 0-14 0c0 5 7 11 7 11z" fill="#ffd43a" stroke="#8a5a0c" stroke-width="1.3"/><circle cx="12" cy="10" r="2.4" fill="#8a5a0c"/></symbol>
+</svg>
+
+<div id="app">
+  <div id="stage"><canvas id="scene"></canvas></div>
+  <div id="vignette"></div>
+  <div id="labels"></div>
+
+  <!-- 좌상단: 로고 + 생존 수치 -->
+  <div id="hud-tl">
+    <div id="logo">
+      <span class="logo-palm"><svg class="ic"><use href="#i-leaf"></use></svg></span>
+      <div class="logo-txt"><b>무인도에서</b><i>살아남기</i></div>
+    </div>
+    <div id="stats" class="wood">
+      <div class="stat" data-k="health"><svg class="ic"><use href="#i-heart"></use></svg><span class="s-label">체력</span><div class="bar"><i class="fill f-health"></i></div><b class="s-val">100</b></div>
+      <div class="stat" data-k="hunger"><svg class="ic"><use href="#i-food"></use></svg><span class="s-label">포만감</span><div class="bar"><i class="fill f-hunger"></i></div><b class="s-val">82</b></div>
+      <div class="stat" data-k="thirst"><svg class="ic"><use href="#i-water"></use></svg><span class="s-label">수분</span><div class="bar"><i class="fill f-thirst"></i></div><b class="s-val">74</b></div>
+      <div class="stat" data-k="stamina"><svg class="ic"><use href="#i-bolt"></use></svg><span class="s-label">스태미나</span><div class="bar"><i class="fill f-stamina"></i></div><b class="s-val">100</b></div>
+      <div class="stat" data-k="warmth"><svg class="ic"><use href="#i-thermo"></use></svg><span class="s-label">체온</span><div class="bar"><i class="fill f-warmth"></i></div><b class="s-val">78</b></div>
+      <div class="stat" data-k="sanity"><svg class="ic"><use href="#i-brain"></use></svg><span class="s-label">정신력</span><div class="bar"><i class="fill f-sanity"></i></div><b class="s-val">86</b></div>
+    </div>
+  </div>
+
+  <!-- 상단 중앙: DAY · 날씨 · 시간 -->
+  <div id="topbar">
+    <div id="clock" class="wood">
+      <svg class="ic" id="weather-ic"><use href="#i-sun"></use></svg>
+      <b id="day-label">DAY 1</b>
+      <span class="sep">·</span>
+      <span id="weather-label">맑음</span>
+      <span class="sep">·</span>
+      <span id="time-label">07:12</span>
+    </div>
+  </div>
+
+  <!-- 우상단: 미니맵 + 설정 -->
+  <div id="hud-tr">
+    <div id="minimap-wrap">
+      <canvas id="minimap"></canvas>
+      <div id="mini-n">N</div>
+    </div>
+    <div id="sys-buttons">
+      <button id="btn-mute" class="round-mini wood" aria-label="소리 켜기/끄기"><svg class="ic"><use href="#i-sound"></use></svg></button>
+      <button id="btn-menu" class="round-mini wood" aria-label="설정"><svg class="ic"><use href="#i-gear"></use></svg></button>
+    </div>
+  </div>
+
+  <!-- 좌측: 현재 목표 -->
+  <div id="goal-card" class="parchment">
+    <div class="goal-head"><svg class="ic"><use href="#i-goal"></use></svg><span>현재 목표</span></div>
+    <div id="goal-text">해변에 떠밀려 온 표류물 열기</div>
+    <div id="goal-chips"></div>
+  </div>
+
+  <!-- 좌하단: 가상 조이스틱 -->
+  <div id="joystick">
+    <div id="joy-base"><div id="joy-knob"></div></div>
+  </div>
+
+  <!-- 우하단: 행동 버튼 + 메뉴 버튼 -->
+  <div id="actions">
+    <div id="action-hint" class="wood"><svg class="ic"><use href="#i-pin"></use></svg><span id="action-hint-txt">둘러보기</span></div>
+    <button id="btn-action" aria-label="행동"><svg class="ic"><use href="#i-axe"></use></svg><span>행동</span></button>
+    <div id="menu-btns">
+      <button class="mbtn" data-modal="bag"><svg class="ic"><use href="#i-bag"></use></svg><span>가방</span></button>
+      <button class="mbtn" data-modal="craft"><svg class="ic"><use href="#i-hammer"></use></svg><span>제작</span></button>
+      <button class="mbtn" data-modal="build"><svg class="ic"><use href="#i-house"></use></svg><span>건설</span></button>
+      <button class="mbtn" id="btn-rest"><svg class="ic"><use href="#i-rest"></use></svg><span>휴식</span></button>
+    </div>
+  </div>
+
+  <!-- 하단: 핫바 -->
+  <div id="hotbar"></div>
+
+  <!-- 건설 배치 바 -->
+  <div id="place-bar" class="wood hidden">
+    <span id="place-label">모닥불 배치</span>
+    <button id="btn-place-ok" class="btn">설치</button>
+    <button id="btn-place-cancel" class="btn ghost">취소</button>
+  </div>
+
+  <div id="gains"></div>
+  <div id="toasts"></div>
+
+  <!-- 모달 -->
+  <div id="modal-backdrop" class="hidden">
+    <div id="modal" class="wood">
+      <div id="modal-head"><h2 id="modal-title">가방</h2><button id="modal-close" aria-label="닫기"><svg class="ic"><use href="#i-close"></use></svg></button></div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="fader"></div>
+  <div id="loading"><div class="load-box"><div class="load-title">무인도에서 살아남기</div><div class="load-sub">SURVIVAL ISLAND : THE LAST CASTAWAY</div><div class="load-bar"><i></i></div><div class="load-msg">섬에 불시착하는 중…</div></div></div>
+</div>
+
+<script type="module" src="./js/game.js"></script>
+</body>
+</html>

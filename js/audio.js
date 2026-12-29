@@ -1,0 +1,187 @@
+// ─────────────────────────────────────────────────────────────
+//  Web Audio API 효과음 엔진 (외부 오디오 파일 없이 합성)
+// ─────────────────────────────────────────────────────────────
+
+export class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.muted = false;
+    this.noiseBuf = null;
+    this.loops = {};
+  }
+
+  init() {
+    if (this.ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try {
+      this.ctx = new AC();
+    } catch (e) { this.ctx = null; return; }
+    const ctx = this.ctx;
+    this.master = ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.7;
+    this.master.connect(ctx.destination);
+
+    // 노이즈 버퍼 (2초 화이트 노이즈)
+    const len = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.noiseBuf = buf;
+
+    // ── 바다 잔물결 (노이즈 → 저역 통과 + 느린 LFO) ──
+    const ocean = ctx.createBufferSource();
+    ocean.buffer = buf; ocean.loop = true;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 0.4;
+    const og = ctx.createGain(); og.gain.value = 0.05;
+    ocean.connect(lp).connect(og).connect(this.master);
+    ocean.start();
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.13;
+    const lfoG = ctx.createGain(); lfoG.gain.value = 0.035;
+    lfo.connect(lfoG).connect(og.gain);
+    lfo.start();
+    this.loops.ocean = og;
+
+    // ── 모닥불 지글지글 (밴드패스 노이즈) ──
+    const fire = ctx.createBufferSource();
+    fire.buffer = buf; fire.loop = true;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 650; bp.Q.value = 0.8;
+    const fg = ctx.createGain(); fg.gain.value = 0;
+    fire.connect(bp).connect(fg).connect(this.master);
+    fire.start();
+    this.loops.fire = fg;
+
+    // ── 빗소리 ──
+    const rain = ctx.createBufferSource();
+    rain.buffer = buf; rain.loop = true;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1400;
+    const rg = ctx.createGain(); rg.gain.value = 0;
+    rain.connect(hp).connect(rg).connect(this.master);
+    rain.start();
+    this.loops.rain = rg;
+  }
+
+  resume() {
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+  }
+
+  setMuted(m) {
+    this.muted = !!m;
+    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.7, this.ctx.currentTime, 0.05);
+  }
+
+  setFire(level) {
+    if (!this.ctx) return;
+    this.loops.fire.gain.setTargetAtTime(level * 0.09, this.ctx.currentTime, 0.25);
+  }
+  setRain(level) {
+    if (!this.ctx) return;
+    this.loops.rain.gain.setTargetAtTime(level * 0.1, this.ctx.currentTime, 0.5);
+  }
+
+  // ── 합성 헬퍼 ──
+  tone(freq, type, dur, vol, slideTo = null, delay = 0) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + delay;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t0);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g).connect(this.master);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+
+  noise(dur, filterType, freq, vol, freqEnd = null, delay = 0, q = 1) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = filterType; f.frequency.setValueAtTime(freq, t0); f.Q.value = q;
+    if (freqEnd) f.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t0, Math.random() * 1.5); src.stop(t0 + dur + 0.02);
+  }
+
+  play(name) {
+    if (!this.ctx) return;
+    switch (name) {
+      case 'chop':
+        this.noise(0.12, 'bandpass', 950, 0.5, 500, 0, 1.2);
+        this.tone(150, 'sine', 0.13, 0.5, 62);
+        break;
+      case 'chop2':
+        this.noise(0.16, 'lowpass', 1200, 0.55, 200, 0, 1);
+        this.tone(110, 'sine', 0.18, 0.6, 45);
+        this.tone(240, 'triangle', 0.08, 0.25, 120);
+        break;
+      case 'mine':
+        this.noise(0.07, 'highpass', 2600, 0.35, 1400, 0, 2);
+        this.tone(460, 'square', 0.045, 0.12, 230);
+        this.tone(170, 'sine', 0.11, 0.45, 80);
+        break;
+      case 'gather':
+        this.noise(0.09, 'highpass', 3200, 0.14, 2200);
+        this.tone(560, 'sine', 0.08, 0.18, 820);
+        break;
+      case 'pickup':
+        this.tone(660, 'triangle', 0.07, 0.2, 880);
+        this.tone(990, 'triangle', 0.09, 0.18, 1180, 0.06);
+        break;
+      case 'click':
+        this.tone(720, 'triangle', 0.045, 0.14, 560);
+        break;
+      case 'error':
+        this.tone(210, 'square', 0.1, 0.12, 160);
+        this.tone(150, 'square', 0.13, 0.1, 110, 0.09);
+        break;
+      case 'build':
+        for (let i = 0; i < 3; i++) {
+          this.tone(210, 'sine', 0.09, 0.5, 80, i * 0.13);
+          this.noise(0.05, 'bandpass', 1400, 0.3, 700, i * 0.13, 1.5);
+        }
+        this.tone(523, 'triangle', 0.12, 0.2, 660, 0.42);
+        this.tone(784, 'triangle', 0.16, 0.2, 990, 0.52);
+        break;
+      case 'goal':
+        [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 'triangle', 0.18, 0.22, null, i * 0.09));
+        break;
+      case 'eat':
+        for (let i = 0; i < 3; i++) this.noise(0.07, 'lowpass', 900, 0.35, 300, i * 0.1);
+        this.tone(320, 'sine', 0.1, 0.15, 240, 0.32);
+        break;
+      case 'drink':
+        for (let i = 0; i < 3; i++) this.tone(280 + i * 60, 'sine', 0.11, 0.25, 420 + i * 60, i * 0.13);
+        break;
+      case 'splash':
+        this.noise(0.32, 'lowpass', 1500, 0.4, 300, 0, 0.8);
+        break;
+      case 'sleep':
+        [440, 370, 311, 262].forEach((f, i) => this.tone(f, 'sine', 0.35, 0.16, null, i * 0.22));
+        break;
+      case 'day':
+        [392, 523, 659].forEach((f, i) => this.tone(f, 'triangle', 0.25, 0.2, null, i * 0.11));
+        break;
+      case 'hammer':
+        this.tone(220, 'sine', 0.07, 0.35, 90);
+        this.noise(0.04, 'bandpass', 1600, 0.25, 800, 0, 2);
+        break;
+      case 'crackle':
+        this.noise(0.03, 'bandpass', 1800, 0.18, 600, 0, 3);
+        break;
+      default: break;
+    }
+  }
+}
