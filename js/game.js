@@ -2797,8 +2797,10 @@ function step(dt) {
 //  부팅 & 메인 루프
 // ─────────────────────────────────────────────────────────────
 const clock = new THREE.Clock();
+let frameNo = 0;
 function frame() {
   requestAnimationFrame(frame);
+  frameNo++;
   const dt = Math.min(0.1, clock.getDelta());
   try {
     step(dt);
@@ -2885,6 +2887,7 @@ function boot() {
     get eventPool() { return CFG.DAILY_EVENTS.map(e => e.id); },
     get eventScene() { return { active: eventScenes.length, ids: eventScenes.map(s => s.id) }; },
     get eventMiss() { return state.eventMiss || 0; },
+    get frameNo() { return frameNo; },
     openDailyEvent(id) { return openDailyEvent(id || null); },
     rollDailyEvent() { rollDailyEvent(); return state.dailyEvent ? state.dailyEvent.id : null; },
     worldToScreen(x, y, z) {

@@ -204,8 +204,10 @@ async function runDesktop() {
   for (let i = 0; i < 12; i++) {
     const a = i / 12 * Math.PI * 2;
     const x = pond.x + Math.cos(a) * (pond.r + 0.6), z = pond.z + Math.sin(a) * (pond.r + 0.6);
+    const f0 = await ev(page, () => __island.frameNo);
     await ev(page, ([x, z]) => __island.teleport(x, z), [x, z]);
-    await page.waitForTimeout(240);
+    // 텔레포트 뒤 최소 두 프레임이 지나 타깃이 새 위치 기준으로 다시 계산될 때까지 기다린다
+    await waitFor(page, (f) => __island.frameNo >= f + 2, 5000, f0).catch(() => {});
     const t = await ev(page, () => __island.target);
     const near = await ev(page, () => { const h = __island.hero; return __island.nodesNear.filter(n => Math.hypot(n.x - h.x, n.z - h.z) < 2.1).map(n => ({ type: n.type, d: n.d })); });
     scan.push({ a: +a.toFixed(2), target: t && t.kind + ':' + t.verb, near });
@@ -220,12 +222,16 @@ async function runDesktop() {
   ok('every pond rim spot targets pond (no chop hijack)', scan.every(s => s.target === 'pond:물 마시기'), scan.filter(s => s.target !== 'pond:물 마시기'));
   ok('found spot where old logic would have picked a node (regression case)', !!bugSpot, scan);
   if (bugSpot) {
+    const f0 = await ev(page, () => __island.frameNo);
     await ev(page, ([x, z]) => { __island.state.tools.axe = true; __island.state.equipped = 'axe'; __island.teleport(x, z); __island.state.stats.thirst = 30; }, [bugSpot.x, bugSpot.z]);
-    await page.waitForTimeout(500);
+    await waitFor(page, (f) => __island.frameNo >= f + 2, 5000, f0).catch(() => {});
+    await page.waitForTimeout(80);
     const tg = await ev(page, () => __island.target);
     const b0 = await ev(page, () => ({ wood: __island.state.inv.wood, stone: __island.state.inv.stone, berry: __island.state.inv.berry, coconut: __island.state.inv.coconut, leaf: __island.state.inv.leaf, charges: __island.nodesNear.map(n => n.type + n.c + n.h) }));
+    await waitFor(page, () => !__island.busy, 5000).catch(() => {});
     await page.keyboard.press('Space');
-    await page.waitForTimeout(900);
+    await waitFor(page, () => __island.state.stats.thirst >= 55, 6000).catch(() => {});
+    await page.waitForTimeout(150);
     const b1 = await ev(page, () => ({ thirst: __island.state.stats.thirst, wood: __island.state.inv.wood, stone: __island.state.inv.stone, berry: __island.state.inv.berry, coconut: __island.state.inv.coconut, leaf: __island.state.inv.leaf, charges: __island.nodesNear.map(n => n.type + n.c + n.h) }));
     D.drinkAxe = { near: bugSpot.near, target: tg, before: b0, after: b1 };
     log('drink w/ axe near node', JSON.stringify(D.drinkAxe.near), JSON.stringify(tg), 'thirst', b1.thirst);
@@ -234,7 +240,8 @@ async function runDesktop() {
   }
   // 낚싯대 장착 시 같은 자리에서 '낚시하기'
   await ev(page, () => { __island.state.tools.rod = true; __island.state.equipped = 'rod'; });
-  await page.waitForTimeout(350);
+  const fRod = await ev(page, () => __island.frameNo);
+  await waitFor(page, (f) => __island.frameNo >= f + 2, 5000, fRod).catch(() => {});
   D.pondRodTarget = await ev(page, () => __island.target);
   ok('rod equipped: pond offers 낚시하기', D.pondRodTarget && D.pondRodTarget.kind === 'pond' && D.pondRodTarget.verb.includes('낚시'), D.pondRodTarget);
   await ev(page, () => { __island.state.equipped = null; });
