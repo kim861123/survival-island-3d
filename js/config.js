@@ -104,15 +104,16 @@ export const ITEM_META = {
   fiber:      { name: '섬유',   icon: 'fiber' },
   rope:       { name: '밧줄',   icon: 'rope' },
   cloth:      { name: '천',     icon: 'cloth' },
-  berry:      { name: '열매',   icon: 'berry',  food: { hunger: 12, thirst: 4,  sanity: 2 } },
-  coconut:    { name: '야자',   icon: 'coconut', food: { hunger: 18, thirst: 10, sanity: 2 } },
-  fish:       { name: '생선',   icon: 'fish',   food: { hunger: 16, thirst: 0,  sanity: 2 } },
-  cookedFish: { name: '구운 생선', icon: 'cookedFish', food: { hunger: 38, thirst: 0, sanity: 8, health: 10 } },
-  canned:     { name: '통조림', icon: 'canned', food: { hunger: 30, thirst: 4,  sanity: 5 } },
-  water:      { name: '물',     icon: 'water',  food: { thirst: 34 } },
+  // V0.4 밸런스: 음식·물로도 스태미나를 조금씩 보충할 수 있다 (휴식·숙면과 함께 회복 수단)
+  berry:      { name: '열매',   icon: 'berry',  food: { hunger: 12, thirst: 4,  sanity: 2, stamina: 3 } },
+  coconut:    { name: '야자',   icon: 'coconut', food: { hunger: 18, thirst: 10, sanity: 2, stamina: 6 } },
+  fish:       { name: '생선',   icon: 'fish',   food: { hunger: 16, thirst: 0,  sanity: 2, stamina: 6 } },
+  cookedFish: { name: '구운 생선', icon: 'cookedFish', food: { hunger: 38, thirst: 0, sanity: 8, health: 10, stamina: 14 } },
+  canned:     { name: '통조림', icon: 'canned', food: { hunger: 30, thirst: 4,  sanity: 5, stamina: 12 } },
+  water:      { name: '물',     icon: 'water',  food: { thirst: 34, stamina: 4 } },
   bamboo:     { name: '대나무', icon: 'bamboo' },
   meat:       { name: '멧돼지 고기', icon: 'meat' }, // 날고기 — 모닥불에 구워야 해요
-  cookedMeat: { name: '구운 고기',  icon: 'cookedMeat', food: { hunger: 52, health: 16, sanity: 8 } },
+  cookedMeat: { name: '구운 고기',  icon: 'cookedMeat', food: { hunger: 52, health: 16, sanity: 8, stamina: 20 } },
 };
 
 export const BUILDINGS = {
@@ -309,6 +310,187 @@ export const HOTBAR = [
   { id: 'torch',   kind: 'tool', name: '횃불' },
 ];
 
+// ─────────────────────────────────────────────────────────────
+//  V0.4 랜덤 일일 이벤트 — 하루에 한 번, 확률로 찾아오는 사건과 선택지
+//  모든 결과는 플레이어의 선택에서 나온다 (시간 경과로 엔딩이 나는 트리거는 없다)
+// ─────────────────────────────────────────────────────────────
+export const EVENT_TONES = {
+  resource: { name: '자원' },
+  threat:   { name: '위협' },
+  chance:   { name: '기회' },
+  mood:     { name: '분위기' },
+};
+
+export const DAILY_EVENTS = [
+  {
+    id: 'drought', tone: 'resource', icon: 'sun', title: '가뭄',
+    desc: '며칠째 뙤약볕이 내리쬐요. 연못 수위도 내려갔고, 내일 아침 빗물 수집기에는 물이 평소보다 덜 고일 것 같아요.',
+    choices: [
+      { label: '연못까지 가서 물을 길어 둔다', hint: '스태미나 -16 · 물 +2',
+        eff: { stats: { stamina: -16 }, items: { water: 2 } },
+        result: '연못가까지 다녀와 물을 두 통 채웠어요. 숨은 차지만 목은 든든합니다.' },
+      { label: '물을 아껴 쓰기로 하고 참는다', hint: '정신력 +4 · 내일 아침 수집기 -1',
+        eff: { stats: { sanity: 4 }, collector: -1 },
+        result: '물을 아껴 쓰기로 했어요. 스스로를 다스린 만큼 마음이 단단해집니다.' },
+    ],
+    ignore: { text: '가뭄을 그냥 지나갔어요. 내일 아침 빗물 수집기에는 물이 덜 고입니다.', eff: { collector: -1 } },
+  },
+  {
+    id: 'fish_school', tone: 'chance', icon: 'fish', title: '물고기 떼',
+    desc: '연못 물이 부글부글! 물고기 떼가 몰려들었어요. 오늘은 낚싯대를 넣으면 잘 잡힐 것 같아요.',
+    choices: [
+      { label: '지금 바로 낚시한다', hint: '오늘 낚시 성공 +12% · 두 마리 +25% · 스태미나 -10',
+        eff: { stats: { stamina: -10 }, fishLuck: { succ: 0.12, dbl: 0.25 } },
+        result: '낚시 채비를 마쳤어요! 오늘 하루 낚시 성공률이 크게 오릅니다.' },
+      { label: '물가에 손을 담가 한 마리만 잡는다', hint: '생선 +1 · 정신력 +3',
+        eff: { items: { fish: 1 }, stats: { sanity: 3 } },
+        result: '물속을 손으로 휘저어 생선 한 마리를 건졌어요!' },
+    ],
+    ignore: { text: '물고기 떼는 금세 다른 곳으로 헤엄쳐 갔어요.' },
+  },
+  {
+    id: 'plane', tone: 'mood', icon: 'plane', title: '지나가는 비행기',
+    desc: '하늘 저 멀리 낮은 엔진 소리가 들려요! 비행기 한 대가 이 섬 위를 스쳐 지나갑니다. 구조대는 아닌 것 같아요.',
+    choices: [
+      { label: '해변으로 달려 나가 양팔을 흔든다', hint: '스태미나 -12 · 정신력 +10',
+        eff: { stats: { stamina: -12, sanity: 10 } },
+        result: '비행기가 살짝 날개를 흔들고 지나갔어요… 구조는 아니었지만, 누군가 내 신호를 봤길 바라요.' },
+      { label: '자리에 앉아 비행기를 바라본다', hint: '정신력 +5',
+        eff: { stats: { sanity: 5 } },
+        result: '잠시 하늘을 올려다보며 숨을 골랐어요. 마음이 한결 가볍습니다.' },
+    ],
+    ignore: { text: '엔진 소리는 금세 멀어졌어요.' },
+  },
+  {
+    id: 'mystery_box', tone: 'chance', icon: 'box', title: '정체불명의 상자',
+    desc: '해변에 물에 젖지 않은 낯선 상자가 떠밀려 왔어요. 자물쇠는 없지만 안에서 묵직한 소리가 나요.',
+    choices: [
+      { label: '열어 본다', hint: '행운이면 보급품 · 불운이면 부상 (결과는 열어 봐야 알아요)',
+        outcomes: [
+          { id: 'good', p: 0.62, eff: { items: { canned: 1, cloth: 1 } },
+            result: '뚜껑을 열자 통조림과 깨끗한 천이 나왔어요! 꽤 쓸 만한 보급품입니다.' },
+          { id: 'bad', p: 0.38, eff: { stats: { health: -8, sanity: -6 } },
+            result: '상자에서 뾰족한 쇳조각이 튀어나와 손을 베였어요… 안에 있던 건 녹슨 고철뿐이었습니다.' },
+        ] },
+      { label: '그대로 두고 지켜본다', hint: '정신력 +3',
+        eff: { stats: { sanity: 3 } },
+        result: '수상한 물건은 건드리지 않는 편이 낫죠. 상자는 밀물에 다시 떠내려갔어요.' },
+      { label: '밟아서 부순다', hint: '목재 +2 · 정신력 -2',
+        eff: { items: { wood: 2 }, stats: { sanity: -2 } },
+        result: '상자를 밟아 부수니 쓸 만한 나무판이 나왔어요. …뭔가 아까운 기분도 드네요.' },
+    ],
+    ignore: { text: '알 수 없는 상자는 모래 위에 그대로 남아 있었어요…' },
+  },
+  {
+    id: 'survivor_trace', tone: 'mood', icon: 'map', title: '생존자 흔적',
+    desc: '모래 위에 낯선 발자국과 찢어진 천 조각이 이어져 있어요. 이 섬에 나 말고 다른 사람이 다녀간 흔적 같아요.',
+    choices: [
+      { label: '발자국을 따라 숲 가장자리까지 가 본다', hint: '스태미나 -14 · 천 +1 · 정신력 +5',
+        eff: { stats: { stamina: -14, sanity: 5 }, items: { cloth: 1 } },
+        result: '발자국은 바닷가에서 끊겼어요. 돌아오는 길에 찢어진 천을 주웠어요. 누군가는 이 섬에서 살아남았습니다.' },
+      { label: '조심스레 주변만 살핀다', hint: '섬유 +1 · 정신력 -4',
+        eff: { stats: { sanity: -4 }, items: { fiber: 1 } },
+        result: '주변을 살피다 낡은 밧줄 조각을 찾았어요. 등 뒤가 자꾸 신경 쓰입니다.' },
+    ],
+    ignore: { text: '흔적은 파도에 쓸려 사라졌어요.' },
+  },
+  {
+    id: 'storm_sign', tone: 'threat', icon: 'rain', title: '폭풍 징후',
+    desc: '서쪽 하늘에 짙은 먹구름이 몰려와요. 멀리서 낮은 천둥소리가 들립니다. 오늘 밤 폭풍이 몰아칠지도 몰라요.',
+    choices: [
+      { label: '장작을 모아 모닥불을 든든히 한다', hint: '목재 +2 · 스태미나 -10 · 오늘 밤 멧돼지 확률 -15%',
+        eff: { stats: { stamina: -10 }, items: { wood: 2 }, raid: -0.15 },
+        result: '장작을 둔덕에 쌓아 두었어요. 밝은 불빛에 멧돼지가 꺼릴 거예요.' },
+      { label: '쉼터에 몸을 피해 일찍 잠자리에 든다', hint: '체온 +12 · 내일 아침 스태미나 +8',
+        eff: { stats: { warmth: 12 }, nextStats: { stamina: 8 } },
+        result: '바람이 불기 전에 몸을 따뜻하게 데웠어요. 푹 잔 덕에 내일 아침이 가뿐할 거예요.' },
+    ],
+    ignore: { text: '폭풍이 밤새 몰아쳤어요. 다음 날 아침 몸이 얼어붙어 있습니다.', eff: { nextStats: { warmth: -10 } } },
+  },
+  {
+    id: 'night_tracks', tone: 'threat', icon: 'boar', title: '야행성 동물 흔적',
+    desc: '숲 가장자리에 날카로운 발톱 자국이 남아 있어요. 짐승의 낮은 숨소리가 들리는 듯도 해요. 오늘 밤 멧돼지가 올지도 몰라요.',
+    choices: [
+      { label: '창을 챙겨 흔적을 따라가 쫓아낸다', hint: '스태미나 -20 · 정신력 -4 · 오늘 밤 멧돼지 확률 -25%',
+        eff: { stats: { stamina: -20, sanity: -4 }, raid: -0.25 },
+        result: '숲 가장자리에서 고함을 쳤어요. 짐승들이 발자국만 남기고 물러났습니다.' },
+      { label: '모닥불을 크게 피워 경계한다', hint: '목재 -2 · 체온 +8 · 오늘 밤 멧돼지 확률 -10%',
+        eff: { stats: { warmth: 8 }, items: { wood: -2 }, raid: -0.10 },
+        result: '장작을 더 넣어 불을 키웠어요. 불빛이 밤을 오래 지켜 줄 거예요.' },
+    ],
+    ignore: { text: '발자국을 그냥 지나쳤어요. 오늘 밤 멧돼지가 더 가까이 올지도 몰라요.', eff: { raid: 0.15 } },
+  },
+  {
+    id: 'treasure_shard', tone: 'chance', icon: 'gem', title: '보물 조각',
+    desc: '바위틈에서 반짝이는 금속 조각을 발견했어요. 오래된 지도 조각처럼 보이는데…',
+    choices: [
+      { label: '조심히 꺼내 살펴본다', hint: '천 +1 · 돌 +1 · 정신력 +5',
+        eff: { items: { cloth: 1, stone: 1 }, stats: { sanity: 5 } },
+        result: '지도 조각을 닦아 보니 낯선 섬 모양이 그려져 있어요. 이 섬 어딘가에 뭔가 더 묻혀 있을지도 몰라요!' },
+      { label: '표시만 해 두고 나중에 온다', hint: '정신력 +2 · 스태미나 +4',
+        eff: { stats: { sanity: 2, stamina: 4 } },
+        result: '바위에 표시를 남겨 두고 발길을 돌렸어요. 오늘은 체력 안배가 우선이죠.' },
+    ],
+    ignore: { text: '반짝임은 그냥 바위에 비친 햇빛이었을까요…' },
+  },
+  {
+    id: 'berry_bloom', tone: 'resource', icon: 'berry', title: '열매 풍년',
+    desc: '덤불마다 빨간 열매가 유난히 주렁주렁 달렸어요. 오늘 열매를 따면 평소보다 많이 나올 것 같아요.',
+    choices: [
+      { label: '덤불을 샅샅이 뒤져 많이 딴다', hint: '열매 +4 · 스태미나 -12',
+        eff: { items: { berry: 4 }, stats: { stamina: -12 } },
+        result: '가방이 묵직해질 만큼 열매를 땄어요!' },
+      { label: '내일을 위해 반만 딴다', hint: '열매 +2 · 정신력 +4',
+        eff: { items: { berry: 2 }, stats: { sanity: 4 } },
+        result: '반만 따고 나머지는 덤불에 남겨 두었어요. 마음이 편안합니다.' },
+    ],
+    ignore: { text: '열매들은 새들이 다 먹어 버렸어요.' },
+  },
+  {
+    id: 'chill_morning', tone: 'threat', icon: 'thermo', title: '서늘한 아침',
+    desc: '아침 공기가 유난히 차갑고, 입김이 하얗게 보여요. 가만히 있으면 몸이 금세 굳는 게 느껴집니다.',
+    choices: [
+      { label: '모닥불 곁에서 몸을 녹인다', hint: '체온 +14 · 정신력 +3',
+        eff: { stats: { warmth: 14, sanity: 3 } },
+        result: '불 곁에 앉아 손발이 풀릴 때까지 몸을 녹였어요.' },
+      { label: '팔을 휘저으며 몸을 데운다', hint: '스태미나 -8 · 체온 +8 · 체력 +3',
+        eff: { stats: { stamina: -8, warmth: 8, health: 3 } },
+        result: '체조를 하며 몸을 데웠어요. 금방 후끈해집니다.' },
+    ],
+    ignore: { text: '그냥 버텨 보기로 했지만, 몸이 점점 차갑게 굳어요.', eff: { stats: { warmth: -8 } } },
+  },
+  {
+    id: 'dolphins', tone: 'mood', icon: 'water', title: '돌고래 무리',
+    desc: '먼 바다에 돌고래 무리가 뛰어놀고 있어요! 반짝이는 등이 파도 사이로 오르내립니다.',
+    choices: [
+      { label: '바닷가로 달려가 구경한다', hint: '스태미나 -8 · 정신력 +12',
+        eff: { stats: { stamina: -8, sanity: 12 } },
+        result: '돌고래들이 물보라를 일으키며 인사하듯 뛰었어요. 이런 순간이 이 섬에 남을 이유가 됩니다.' },
+      { label: '언덕에서 바라본다', hint: '정신력 +6',
+        eff: { stats: { sanity: 6 } },
+        result: '멀리서 지켜본 것만으로도 마음이 잔잔해졌어요.' },
+    ],
+    ignore: { text: '돌고래 무리는 먼 바다로 사라졌어요.' },
+  },
+  {
+    id: 'drift_wood', tone: 'resource', icon: 'log', title: '밀물이 준 통나무',
+    desc: '밤새 밀물이 해변에 통나무 몇 개를 올려놓고 갔어요. 아직 물기가 축축합니다.',
+    choices: [
+      { label: '통나무를 캠프로 옮긴다', hint: '목재 +3 · 섬유 +1 · 스태미나 -10 · 벌목 숙련 +1',
+        eff: { items: { wood: 3, fiber: 1 }, stats: { stamina: -10 }, mastery: { chop: 1 } },
+        result: '통나무 세 개를 나르고 나니 허리가 뻐근해요. 그래도 든든합니다.' },
+      { label: '가장 좋은 것만 하나 고른다', hint: '목재 +1 · 스태미나 -3',
+        eff: { items: { wood: 1 }, stats: { stamina: -3 } },
+        result: '가장 굵은 통나무 하나만 챙겨 왔어요.' },
+    ],
+    ignore: { text: '통나무들은 다음 파도에 바다로 돌아갔어요.' },
+  },
+];
+
+export function eventById(id) {
+  return DAILY_EVENTS.find(e => e.id === id) || null;
+}
+
 export function newState() {
   return {
     ver: 2,
@@ -316,7 +498,8 @@ export function newState() {
     hour: 7.2,
     weather: 'sunny',
     stats: { health: 100, hunger: 82, thirst: 74, stamina: 100, warmth: 78, sanity: 86 },
-    inv: { wood: 0, stone: 0, leaf: 0, fiber: 0, rope: 0, cloth: 0, berry: 2, coconut: 1, fish: 0, cookedFish: 0, canned: 0, water: 1, bamboo: 0, meat: 0, cookedMeat: 0 },
+    // V0.4 밸런스: 시작 자원을 줄였다 (열매 1 · 야자 1 · 물 0) — 생존 압박을 위해
+    inv: { wood: 0, stone: 0, leaf: 0, fiber: 0, rope: 0, cloth: 0, berry: 1, coconut: 1, fish: 0, cookedFish: 0, canned: 0, water: 0, bamboo: 0, meat: 0, cookedMeat: 0 },
     tools: { axe: false, spear: false, rod: false, torch: false },
     equipped: null,
     equippedAt: 0,
@@ -330,7 +513,7 @@ export function newState() {
     escaped: 0,
     muted: false,
     chosenGoal: null,
-    statsLife: { chopped: 0, mined: 0, built: 0, days: 1, cooked: 0, harvests: 0, boars: 0, raids: 0 },
+    statsLife: { chopped: 0, mined: 0, built: 0, days: 1, cooked: 0, harvests: 0, boars: 0, raids: 0, events: 0 },
     // ── V0.3 (기존 V0.2 세이브에는 없음 → 기본값으로 채워진다) ──
     stage: 0,
     endings: { escape: 0, rescue: 0, paradise: 0 },
@@ -338,6 +521,11 @@ export function newState() {
     rescueShip: 0,
     lastRaidNight: 0,
     raidMiss: 0,
+    // ── V0.4 랜덤 일일 이벤트 (기존 V0.3 세이브에는 없음 → 기본값으로 채워진다) ──
+    dailyEvent: null,     // { day, id, status: 'pending'|'done'|'ignored', choiceId, result, outcome }
+    eventMods: { raidProb: 0, raidNight: 0, collector: 0, nextStats: {}, nextItems: {}, fishDay: 0, fishSucc: 0, fishDouble: 0 },
+    eventMiss: 0,
+    lastEventId: '',
     savedAt: 0,
   };
 }
@@ -355,6 +543,41 @@ export function sanitizeState(s) {
     out.statsLife = { ...base.statsLife, ...(s.statsLife || {}) };
     out.endings = { ...base.endings, ...(s.endings || {}) };
     out.mastery = { ...base.mastery, ...(s.mastery || {}) };
+    // ── V0.4 일일 이벤트 상태를 조용히 정상화 (V0.3 구세이브는 기본값) ──
+    const em = (s.eventMods && typeof s.eventMods === 'object') ? s.eventMods : {};
+    out.eventMods = {
+      raidProb: clamp(Number(em.raidProb) || 0, -0.6, 0.6),
+      raidNight: Math.max(0, Math.floor(Number(em.raidNight) || 0)),
+      collector: clamp(Math.floor(Number(em.collector) || 0), -3, 3),
+      nextStats: {}, nextItems: {},
+      fishDay: Math.max(0, Math.floor(Number(em.fishDay) || 0)),
+      fishSucc: clamp(Number(em.fishSucc) || 0, 0, 0.5),
+      fishDouble: clamp(Number(em.fishDouble) || 0, 0, 0.8),
+    };
+    for (const k of Object.keys(base.stats)) {
+      const v = Number(em.nextStats && em.nextStats[k]);
+      if (v) out.eventMods.nextStats[k] = clamp(v, -60, 60);
+    }
+    for (const k of Object.keys(base.inv)) {
+      const v = Number(em.nextItems && em.nextItems[k]);
+      if (v) out.eventMods.nextItems[k] = clamp(Math.floor(v), -30, 30);
+    }
+    out.eventMiss = Math.max(0, Math.floor(Number(out.eventMiss) || 0));
+    out.lastEventId = typeof out.lastEventId === 'string' && DAILY_EVENTS.some(e => e.id === out.lastEventId) ? out.lastEventId : '';
+    const de = s.dailyEvent;
+    const normDay = Math.max(1, Math.floor(Number(out.day) || 1));
+    if (de && typeof de === 'object' && DAILY_EVENTS.some(e => e.id === de.id) && Number(de.day) >= 1) {
+      out.dailyEvent = {
+        day: Math.floor(Number(de.day)),
+        id: de.id,
+        status: ['pending', 'done', 'ignored'].includes(de.status) ? de.status : 'done',
+        choiceId: (de.choiceId === null || de.choiceId === undefined) ? null : Math.max(0, Math.floor(Number(de.choiceId) || 0)),
+        result: typeof de.result === 'string' ? de.result.slice(0, 400) : '',
+        outcome: typeof de.outcome === 'string' ? de.outcome.slice(0, 40) : '',
+      };
+    } else out.dailyEvent = null;
+    // 오늘(DAY)의 이벤트만 유효 — 다른 날의 기록은 정리한다
+    if (out.dailyEvent && out.dailyEvent.day !== normDay) out.dailyEvent = null;
     if (!Array.isArray(out.buildings)) out.buildings = [];
     out.buildings = out.buildings.filter(b => b && BUILDINGS[b.type]);
     out.day = Math.max(1, Math.floor(out.day || 1));

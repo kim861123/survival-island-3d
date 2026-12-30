@@ -400,6 +400,12 @@ function chip(ic, text, minus = false) {
 function applyStats(delta) {
   for (const k of Object.keys(delta)) state.stats[k] = clamp(state.stats[k] + delta[k], 0, 100);
 }
+// V0.4 밸런스: 행동마다 스태미나를 실제로 소모한다 (이동 -2.2/초, 가만히 있으면 +2.4/초)
+function spendStamina(n) {
+  if (!n) return;
+  state.stats.stamina = clamp((state.stats.stamina || 0) - n, 0, 100);
+  chip('bolt', `스태미나 -${n}`, true);
+}
 function gain(itemId, n, silent = false) {
   if (!n) return;
   state.inv[itemId] = Math.max(0, (state.inv[itemId] || 0) + n);
@@ -523,38 +529,37 @@ function buildingNear(type, r) {
 
 function computeTarget() {
   let best = null, bs = 1e9;
+  const pick = (score, t) => { if (score < bs) { bs = score; best = t; } };
+  // 우선순위 티어: 멧돼지(0) → 연못(10) → 표류물(20) → 자원 노드·건물(30, 상대 거리순)
   if (boar && (boar.phase === 'warn' || boar.phase === 'approach')) {
     const bd = dist2(heroX, heroZ, boar.x, boar.z);
     const rr = 4.0;
-    if (bd < rr) { bs = (bd / rr) * 0.4; best = { kind: 'boar', x: boar.x, z: boar.z, y: boar.y }; }
+    if (bd < rr) pick(0 + bd / rr, { kind: 'boar', x: boar.x, z: boar.z, y: boar.y });
+  }
+  // V0.4 버그 수정: 연못(물 마시기·낚시)은 주변 자원 노드보다 우선한다
+  // (예전에는 연못가에 통나무·바위가 가까이 있으면 '물 마시기' 대신 도끼질·채집이 나갔다)
+  const pd = dist2(heroX, heroZ, CFG.POND.x, CFG.POND.z);
+  if (pd < CFG.POND.r + 1.5) {
+    const dx = heroX - CFG.POND.x, dz = heroZ - CFG.POND.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const ex = CFG.POND.x + dx / len * (CFG.POND.r - 0.2);
+    const ez = CFG.POND.z + dz / len * (CFG.POND.r - 0.2);
+    pick(10 + Math.max(0, pd - CFG.POND.r) / 1.5, { kind: 'pond', x: ex, z: ez, y: CFG.POND.waterY });
+  }
+  if (drift && drift.active) {
+    const d = dist2(heroX, heroZ, drift.x, drift.z);
+    if (d < 3.6) pick(20 + d / 3.6, { kind: 'drift', x: drift.x, z: drift.z, y: 0.1 });
   }
   for (const n of nodes) {
     if (!n.active) continue;
     const d = dist2(heroX, heroZ, n.x, n.z);
     if (d > n.radius) continue;
-    const s = d / n.radius;
-    if (s < bs) { bs = s; best = { kind: 'node', node: n, x: n.x, z: n.z, y: n.baseY }; }
-  }
-  if (drift && drift.active) {
-    const d = dist2(heroX, heroZ, drift.x, drift.z);
-    if (d < 3.6 && d / 3.6 < bs) { bs = d / 3.6; best = { kind: 'drift', x: drift.x, z: drift.z, y: 0.1 }; }
+    pick(30 + d / n.radius, { kind: 'node', node: n, x: n.x, z: n.z, y: n.baseY });
   }
   for (const b of buildings) {
     const d = dist2(heroX, heroZ, b.x, b.z);
     const rr = b.def.radius + 1.3;
-    if (d < rr && d / rr < bs) { bs = d / rr; best = { kind: 'building', b, x: b.x, z: b.z, y: b.baseY }; }
-  }
-  const pd = dist2(heroX, heroZ, CFG.POND.x, CFG.POND.z);
-  if (pd < CFG.POND.r + 1.6) {
-    const s = 0.85 + Math.max(0, pd - CFG.POND.r) * 0.15;
-    if (s < bs) {
-      // 연못 가장자리 방향
-      const dx = heroX - CFG.POND.x, dz = heroZ - CFG.POND.z;
-      const len = Math.hypot(dx, dz) || 1;
-      const ex = CFG.POND.x + dx / len * (CFG.POND.r - 0.2);
-      const ez = CFG.POND.z + dz / len * (CFG.POND.r - 0.2);
-      bs = s; best = { kind: 'pond', x: ex, z: ez, y: CFG.POND.waterY };
-    }
+    if (d < rr) pick(30 + d / rr, { kind: 'building', b, x: b.x, z: b.z, y: b.baseY });
   }
   return best;
 }
@@ -611,52 +616,60 @@ function describeTarget(t) {
 // ─────────────────────────────────────────────────────────────
 let placing = null;
 
-function validatePlacement(type, x, z) {
+// V0.4: 배치 불가 사유를 돌려준다 (null이면 배치 가능)
+function placementIssue(type, x, z) {
   const def = CFG.BUILDINGS[type];
-  if (CFG.inPond(x, z, 0.9)) return false;
+  if (CFG.inPond(x, z, 0.9)) return '연못 근처예요';
   const h = CFG.terrainHeight(x, z);
-  if (h < 0.42) return false;
-  if (CFG.terrainSlope(x, z) > 0.6) return false;
+  if (h < 0.42) return '바다나 물가예요';
+  if (CFG.terrainSlope(x, z) > 0.6) return '땅이 너무 가팔라요';
   const r = Math.hypot(x, z), th = Math.atan2(z, x);
-  if (r / CFG.islandRadius(th) > 0.92) return false;
-  if (dist2(x, z, CFG.START.x, CFG.START.z) < 2.0) return false;
-  if (dist2(x, z, CFG.DOCK.shore.x, CFG.DOCK.shore.z) < 4.2) return false;
-  if (dist2(x, z, CFG.POND.x, CFG.POND.z) < CFG.POND.r + def.radius * 0.6 + 0.8) return false;
-  for (const b of buildings) if (dist2(x, z, b.x, b.z) < def.radius * 0.8 + b.def.radius * 0.8 + 0.1) return false;
+  if (r / CFG.islandRadius(th) > 0.92) return '해변 밖이에요';
+  if (dist2(x, z, CFG.START.x, CFG.START.z) < 2.0) return '시작 지점이에요';
+  if (dist2(x, z, CFG.DOCK.shore.x, CFG.DOCK.shore.z) < 4.2) return '부두 근처예요';
+  if (dist2(x, z, CFG.POND.x, CFG.POND.z) < CFG.POND.r + def.radius * 0.6 + 0.8) return '연못과 너무 가까워요';
+  for (const b of buildings) if (dist2(x, z, b.x, b.z) < def.radius * 0.8 + b.def.radius * 0.8 + 0.1) return '다른 건물과 겹쳐요';
   for (const n of nodes) {
     if ((n.type === 'log' || n.type === 'rock') && !n.active) continue;
-    if (dist2(x, z, n.x, n.z) < def.radius * 0.7 + (n.type === 'palm' ? 0.9 : 1.0)) return false;
+    if (dist2(x, z, n.x, n.z) < def.radius * 0.7 + (n.type === 'palm' ? 0.9 : 1.0)) {
+      return (n.type === 'palm' ? '야자나무' : n.type === 'bush' ? '덤불' : n.type === 'log' ? '통나무' : '바위') + '와 겹쳐요';
+    }
   }
-  return true;
+  return null;
 }
+function validatePlacement(type, x, z) { return placementIssue(type, x, z) === null; }
 
 // 캐릭터 앞쪽에서 가장 가까운 유효한 배치 위치를 찾는다 (앞 → 좌우 → 뒤 순서)
-function findGhostSpot(type) {
+// V0.4: 카메라를 돌려도 미리보기가 튀지 않도록, startPlacing 시점의 방향(fwd)을 고정해 쓴다
+function findGhostSpot(type, fwd) {
+  const dir = fwd || camDir;
   const dists = [3.4, 2.8, 4.2, 5.0, 3.4];
   const angles = [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3, Math.PI];
   for (let di = 0; di < dists.length; di++) {
     const d = dists[di];
-    const nAng = di === 4 ? [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.3, -2.3, Math.PI] : angles.slice(0, di === 0 ? 3 : angles.length);
+    const nAng = di === 4 ? angles : angles.slice(0, di === 0 ? 3 : angles.length);
     for (const a of nAng) {
       const ca = Math.cos(a), sa = Math.sin(a);
-      const dx = camDir.x * ca + camDir.z * sa;
-      const dz = -camDir.x * sa + camDir.z * ca;
+      const dx = dir.x * ca + dir.z * sa;
+      const dz = -dir.x * sa + dir.z * ca;
       const gx = heroX + dx * d, gz = heroZ + dz * d;
       if (validatePlacement(type, gx, gz)) return { x: gx, z: gz, valid: true };
     }
   }
-  return { x: heroX + camDir.x * 3.4, z: heroZ + camDir.z * 3.4, valid: false };
+  return { x: heroX + dir.x * 3.4, z: heroZ + dir.z * 3.4, valid: false };
 }
 
 function startPlacing(type) {
   closeModal();
   const def = CFG.BUILDINGS[type];
   const ghost = makeBuilding(type);
+  const ghostMats = [];
   ghost.traverse(o => {
     if (o.isMesh) {
       o.castShadow = false; o.receiveShadow = false;
       o.material = o.material.clone();
-      o.material.transparent = true; o.material.opacity = 0.6; o.material.depthWrite = false;
+      o.material.transparent = true; o.material.opacity = 0.62; o.material.depthWrite = false;
+      if (o.material.emissive) ghostMats.push(o.material);
     }
   });
   scene.add(ghost);
@@ -664,26 +677,38 @@ function startPlacing(type) {
   rg.rotateX(-Math.PI / 2);
   const ring = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: 0x7dff7d, transparent: true, opacity: 0.9, depthWrite: false }));
   scene.add(ring);
-  placing = { type, def, ghost, ring, valid: false, x: 0, z: 0, rot: 0 };
+  placing = { type, def, ghost, ghostMats, ring, valid: false, x: 0, z: 0, rot: 0, issue: null, fwd: { x: camDir.x, z: camDir.z }, anchor: null };
   $('place-bar').classList.remove('hidden');
-  $('place-label').textContent = `${def.name} 배치 — 이동해서 위치를 정하세요`;
   audio.play('click');
 }
 
 function updatePlacing(dt) {
   if (!placing) return;
-  const spot = findGhostSpot(placing.type);
-  const gx = spot.x, gz = spot.z;
+  let gx, gz;
+  if (placing.anchor) { gx = placing.anchor.x; gz = placing.anchor.z; }
+  else { const spot = findGhostSpot(placing.type, placing.fwd); gx = spot.x; gz = spot.z; }
   const gy = CFG.terrainHeight(gx, gz);
-  const valid = spot.valid;
-  placing.x = gx; placing.z = gz; placing.rot = camAzimuth; placing.valid = valid;
-  placing.ghost.position.set(gx, gy, gz);
+  const issue = placementIssue(placing.type, gx, gz);
+  const valid = !issue;
+  placing.x = gx; placing.z = gz; placing.rot = camAzimuth; placing.valid = valid; placing.issue = issue;
+  // 고스트는 살짝 위아래로 떠 있고, 유효하면 초록·불가하면 빨간 빛을 낸다
+  placing.ghost.position.set(gx, gy + Math.sin(timeSec * 3) * 0.04 + 0.06, gz);
   placing.ghost.rotation.y = camAzimuth;
+  for (const m of placing.ghostMats) {
+    m.emissive.setHex(valid ? 0x2f8a2f : 0xa02a1a);
+    m.emissiveIntensity = valid ? 0.55 : 0.75;
+  }
   placing.ring.position.set(gx, gy + 0.12, gz);
   placing.ring.material.color.setHex(valid ? 0x7dff7d : 0xff5a4a);
   placing.ring.scale.setScalar(1 + Math.sin(timeSec * 5) * 0.03);
-  // 고스트 살짝 위아래
-  placing.ghost.position.y = gy + Math.sin(timeSec * 3) * 0.04 + 0.04;
+  // 배치 바: 가능/불가 사유를 바로 보여 준다
+  const bar = $('place-bar');
+  if (bar.classList.contains('hidden')) bar.classList.remove('hidden');
+  bar.classList.toggle('valid', valid);
+  bar.classList.toggle('invalid', !valid);
+  const label = valid ? `${placing.def.name} — 여기 설치 가능!` : `${placing.def.name} — 불가: ${issue}`;
+  const labelEl = $('place-label');
+  if (labelEl.textContent !== label) labelEl.textContent = label;
 }
 
 function cancelPlacing() {
@@ -691,17 +716,21 @@ function cancelPlacing() {
   scene.remove(placing.ghost);
   scene.remove(placing.ring);
   placing.ghost.traverse(o => { if (o.isMesh) { o.material.dispose?.(); } });
+  placing.ring.geometry.dispose?.(); placing.ring.material.dispose?.();
   placing = null;
-  $('place-bar').classList.add('hidden');
+  const bar = $('place-bar');
+  bar.classList.add('hidden');
+  bar.classList.remove('valid', 'invalid');
 }
 
 function tryPlaceConfirm() {
   if (!placing) return;
-  if (!placing.valid) { toast('여기에는 지을 수 없어요. 평평한 모래·풀밭으로 이동해 보세요', 'warn'); audio.play('error'); return; }
+  if (!placing.valid) { toast(`여기에는 지을 수 없어요 — ${placing.issue || '평평한 곳으로 이동해 보세요'}`, 'warn'); audio.play('error'); return; }
   const def = placing.def;
   if (!canAfford(def.cost)) { toast('재료가 부족해요', 'warn'); audio.play('error'); return; }
   const { type, x, z, rot } = placing;
   payCost(def.cost);
+  spendStamina(6);
   cancelPlacing();
   const entry = { type, x: +x.toFixed(2), z: +z.toFixed(2), rot: +rot.toFixed(3), stage: 1 };
   if (type === 'collector') entry.charge = 1;
@@ -743,10 +772,14 @@ function performAction() {
       schedule(timeSec + 1.55, () => {
         hero.setFishing(false);
         const lv = CFG.masteryLevel('fish', state.mastery.fish || 0);
-        const p = Math.min(0.98, 0.82 + 0.04 * (lv - 1));
+        let p = Math.min(0.98, 0.82 + 0.04 * (lv - 1));
+        let dbl = 0.12 * (lv - 1);
+        // V0.4 '물고기 떼' 이벤트: 오늘 하루 낚시 성공·두 마리 확률 상승
+        if (state.eventMods.fishDay === state.day) { p = Math.min(0.985, p + (state.eventMods.fishSucc || 0)); dbl += (state.eventMods.fishDouble || 0); }
+        spendStamina(5);
         if (Math.random() < p) {
           let n = 1;
-          if (Math.random() < 0.12 * (lv - 1)) n = 2;
+          if (Math.random() < dbl) n = 2;
           gain('fish', n);
           addMastery('fish', 1);
           toast(n > 1 ? '물고기를 한 번에 두 마리 낚았어요! 🐟🐟' : '물고기를 낚았어요! 🐟', 'good');
@@ -758,27 +791,29 @@ function performAction() {
         particles.spawn(new THREE.Vector3(t.x, CFG.POND.waterY + 0.2, t.z), 0x8fe6ff, 8, 3, { upV: 3 });
       });
     } else {
-      swing(0.45, () => {
-        applyStats({ thirst: 26 });
+      // V0.4 버그 수정: 물 마시기는 도구 스윙 동작(도끼질처럼 보임)을 하지 않고 제자리에서 마신다
+      hero.setFishing(false);
+      busyUntil = timeSec + 0.5;
+      schedule(timeSec + 0.28, () => {
+        applyStats({ thirst: 26, stamina: 2 });
         audio.play('drink');
         chip('water', '수분 +26');
         particles.spawn(new THREE.Vector3(t.x, CFG.POND.waterY + 0.2, t.z), 0x8fe6ff, 7, 2.5, { upV: 3 });
-        hero.setFishing(false);
       });
     }
     return;
   }
 
   if (t.kind === 'drift') {
-    swing(0.55, () => openDrift());
+    swing(0.55, () => { spendStamina(2); openDrift(); });
     return;
   }
 
   if (t.kind === 'boar') {
     if (state.equipped === 'spear') {
-      swing(0.5, () => { if (boar && (boar.phase === 'warn' || boar.phase === 'approach')) repelBoar(true); });
+      swing(0.5, () => { if (boar && (boar.phase === 'warn' || boar.phase === 'approach')) { spendStamina(4); repelBoar(true); } });
     } else if (state.equipped === 'torch') {
-      swing(0.45, () => { if (boar && (boar.phase === 'warn' || boar.phase === 'approach')) repelBoar(false); });
+      swing(0.45, () => { if (boar && (boar.phase === 'warn' || boar.phase === 'approach')) { spendStamina(3); repelBoar(false); } });
     } else {
       swing(0.42, () => {
         if (boar && (boar.phase === 'warn' || boar.phase === 'approach') && dist2(heroX, heroZ, boar.x, boar.z) < 4.2) {
@@ -799,8 +834,9 @@ function performAction() {
       if (n.charges <= 0) { toast('이 야자나무는 오늘 다 땄어요. 내일 다시 열려요', 'warn'); audio.play('error'); return; }
       swing(0.5, () => {
         n.charges--; n.crownKick = 1;
+        spendStamina(3);
         gain('coconut', 1); gain('leaf', 1);
-        if (Math.random() < 0.4) gain('fiber', 1);
+        if (Math.random() < 0.3) gain('fiber', 1);
         audio.play('gather');
         particles.spawn(new THREE.Vector3(n.x, n.baseY + 3.5, n.z), 0x6fbf4a, 7, 3.2);
         if (n.charges === 0) toast('야자나무 열매를 다 땄어요 (내일 다시 열려요)');
@@ -811,7 +847,8 @@ function performAction() {
       if (n.charges <= 0) { toast('이 덤불은 오늘 다 땄어요. 내일 다시 열려요', 'warn'); audio.play('error'); return; }
       swing(0.48, () => {
         n.charges--;
-        gain('berry', 2); gain('fiber', 1);
+        spendStamina(2);
+        gain('berry', 1); gain('fiber', 1);   // V0.4 밸런스: 열매 2 → 1
         applyNodeVisual(n);
         audio.play('gather');
         particles.spawn(new THREE.Vector3(n.x, n.baseY + 0.7, n.z), 0xe8404f, 6, 2.6);
@@ -824,11 +861,12 @@ function performAction() {
       const lv = CFG.masteryLevel('chop', state.mastery.chop || 0);
       swing((axe ? 0.46 : 0.56) * (1 - 0.07 * (lv - 1)), () => {
         n.hits--;
+        spendStamina(axe ? 3 : 4);
         let amt = axe ? 2 : 1;
         if (Math.random() < 0.16 * (lv - 1)) amt += 1;
         gain('wood', amt);
         addMastery('chop', 1);
-        if (Math.random() < 0.35) gain('fiber', 1);
+        if (Math.random() < 0.25) gain('fiber', 1);
         audio.play(axe ? 'chop2' : 'chop');
         particles.spawn(new THREE.Vector3(n.x, n.baseY + 0.7, n.z), 0xc98a4a, 7, 3.4);
         state.statsLife.chopped++;
@@ -846,6 +884,7 @@ function performAction() {
       const lv = CFG.masteryLevel('mine', state.mastery.mine || 0);
       swing(0.5 * (1 - 0.07 * (lv - 1)), () => {
         n.hits--;
+        spendStamina(4);
         let amt = spear ? 2 : 1;
         if (Math.random() < 0.16 * (lv - 1)) amt += 1;
         gain('stone', amt);
@@ -872,6 +911,7 @@ function performAction() {
       if ((state.inv.meat || 0) > 0) {
         swing(0.6, () => {
           state.inv.meat--; gain('cookedMeat', 1, true);
+          spendStamina(2);
           chip('cookedMeat', '+1 구운 고기');
           state.statsLife.cooked++;
           applyStats({ warmth: 8, sanity: 5 });
@@ -883,6 +923,7 @@ function performAction() {
       } else if (state.inv.fish > 0) {
         swing(0.55, () => {
           state.inv.fish--; gain('cookedFish', 1, true);
+          spendStamina(2);
           chip('cookedFish', '+1 구운 생선');
           state.statsLife.cooked++;
           applyStats({ warmth: 8, sanity: 4 });
@@ -906,7 +947,8 @@ function performAction() {
       swing(0.45, () => {
         b.entry.charge = Math.max(0, (b.entry.charge || 0) - 1);
         syncCollector(b);
-        gain('water', 2);
+        spendStamina(1);
+        gain('water', 1);   // V0.4 밸런스: 한 번에 물 2 → 1
         audio.play('drink');
         particles.spawn(new THREE.Vector3(b.x, b.baseY + 1.1, b.z), 0x5fd4ff, 6, 2);
         updateGoalCard();
@@ -928,6 +970,7 @@ function performAction() {
       if (!canAfford(bcost)) { toast('봉화를 피우려면 장작이 부족해요: ' + missingText(bcost), 'warn'); audio.play('error'); return; }
       swing(0.75, () => {
         payCost(bcost);
+        spendStamina(8);
         b.entry.lit = 1;
         b.group.userData.setLit(true);
         audio.play('crackle'); audio.play('build');
@@ -949,6 +992,7 @@ function performAction() {
       }
       swing(0.7, () => {
         payCost(next.cost);
+        spendStamina(6);
         b.entry.stage++;
         b.group.userData.setStage(b.entry.stage);
         b.animT = 0;
@@ -977,9 +1021,10 @@ function missingText(cost) {
 function openDrift() {
   if (!drift || !drift.active) return;
   const v = drift.variant;
-  const loot = v === 'chest' ? { canned: 2, cloth: 2, rope: 1 }
-    : v === 'suitcase' ? { cloth: 2, fiber: 2, water: 1 }
-    : { canned: 2, water: 2, cloth: 1 };
+  // V0.4 밸런스: 표류물 보상을 줄였다 (기존 5개 분량 → 3개 분량)
+  const loot = v === 'chest' ? { canned: 1, cloth: 1, rope: 1 }
+    : v === 'suitcase' ? { cloth: 1, fiber: 1, water: 1 }
+    : { canned: 1, water: 1, cloth: 1 };
   for (const [k, n] of Object.entries(loot)) gain(k, n);
   audio.play('pickup');
   audio.play('build');
@@ -1218,6 +1263,387 @@ function updateBoar(dt) {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  V0.4 랜덤 일일 이벤트 — 하루에 한 번, 확률로 찾아오는 사건과 선택지
+//  (시간이 지나면 엔딩이 나는 트리거는 없다 — 모든 결과는 플레이어의 선택에서 나온다)
+// ─────────────────────────────────────────────────────────────
+const STAT_META = {
+  health:  { name: '체력',     icon: 'heart' },
+  hunger:  { name: '포만감',   icon: 'food' },
+  thirst:  { name: '수분',     icon: 'water' },
+  stamina: { name: '스태미나', icon: 'bolt' },
+  warmth:  { name: '체온',     icon: 'thermo' },
+  sanity:  { name: '정신력',   icon: 'brain' },
+};
+const eventScenes = [];
+
+function clearEventScenes(reason) {
+  for (const s of eventScenes.splice(0)) {
+    try { if (s.dispose) s.dispose(reason); } catch (e) { /* noop */ }
+  }
+}
+function pushEventScene(s) { eventScenes.push(s); return s; }
+
+// 이벤트 효과 적용 — 즉시 효과와 '다음 날 아침' 이월 효과(eventMods)를 모두 처리한다
+function applyEventFx(fx) {
+  if (!fx) return;
+  if (fx.stats) {
+    applyStats(fx.stats);
+    for (const [k, v] of Object.entries(fx.stats)) {
+      const m = STAT_META[k];
+      if (m && v) chip(m.icon, `${m.name} ${v > 0 ? '+' : ''}${v}`, v < 0);
+    }
+  }
+  if (fx.items) {
+    for (const [k, v] of Object.entries(fx.items)) {
+      const meta = CFG.ITEM_META[k];
+      if (!meta || !v) continue;
+      if (v > 0) gain(k, v);
+      else { state.inv[k] = Math.max(0, (state.inv[k] || 0) + v); chip(meta.icon, `${v} ${meta.name}`, true); }
+    }
+    onInvChange();
+  }
+  if (fx.raid) {   // 오늘 밤 멧돼지 습격 확률 변화
+    state.eventMods.raidProb = clamp((state.eventMods.raidProb || 0) + fx.raid, -0.6, 0.6);
+    state.eventMods.raidNight = state.day;
+  }
+  if (fx.fishLuck) {   // 오늘 하루 낚시 보너스
+    state.eventMods.fishDay = state.day;
+    state.eventMods.fishSucc = clamp((state.eventMods.fishSucc || 0) + (fx.fishLuck.succ || 0), 0, 0.5);
+    state.eventMods.fishDouble = clamp((state.eventMods.fishDouble || 0) + (fx.fishLuck.dbl || 0), 0, 0.8);
+  }
+  if (fx.mastery) for (const [k, n] of Object.entries(fx.mastery)) addMastery(k, n);
+  const em = state.eventMods;
+  if (fx.collector) em.collector = clamp((em.collector || 0) + fx.collector, -3, 3);
+  if (fx.nextStats) for (const [k, v] of Object.entries(fx.nextStats)) em.nextStats[k] = clamp((em.nextStats[k] || 0) + v, -60, 60);
+  if (fx.nextItems) for (const [k, v] of Object.entries(fx.nextItems)) em.nextItems[k] = clamp((em.nextItems[k] || 0) + v, -30, 30);
+}
+
+function pickDailyEvent() {
+  const pool = CFG.DAILY_EVENTS.filter(e => e.id !== state.lastEventId);
+  return pool[Math.floor(Math.random() * pool.length)] || CFG.DAILY_EVENTS[0];
+}
+
+// 새 날이 시작될 때 하루에 한 번만 판정한다 (같은 날 중복 없음)
+function rollDailyEvent() {
+  if (state.dailyEvent && state.dailyEvent.day === state.day) return;
+  state.dailyEvent = null;
+  if (state.day < 2) return;                 // DAY 1은 섬에 적응하는 날
+  const p = Math.min(0.92, 0.6 + 0.12 * (state.eventMiss || 0));   // 빈 날이 이어지면 확률 상승
+  if (Math.random() >= p) { state.eventMiss = (state.eventMiss || 0) + 1; return; }
+  const ev = pickDailyEvent();
+  state.eventMiss = 0;
+  state.dailyEvent = { day: state.day, id: ev.id, status: 'pending', choiceId: null, result: '', outcome: '' };
+}
+
+function openDailyEvent(id = null) {
+  if (id) {
+    if (!CFG.eventById(id)) return false;
+    const cur = state.dailyEvent;
+    if (!(cur && cur.day === state.day && cur.status === 'pending' && cur.id === id)) {
+      state.dailyEvent = { day: state.day, id, status: 'pending', choiceId: null, result: '', outcome: '' };
+    }
+  }
+  const de = state.dailyEvent;
+  if (!de || de.status !== 'pending' || de.day !== state.day) return false;
+  const ev = CFG.eventById(de.id);
+  if (!ev) return false;
+  openModal('event');
+  stageEventScene(ev);
+  save();
+  return true;
+}
+
+function choiceFxSound(fx) {
+  if (!fx) return 'eventGood';
+  const bad = (fx.stats && (fx.stats.health < 0 || fx.stats.sanity < 0 || fx.stats.warmth < 0))
+    || (fx.nextStats && (fx.nextStats.health < 0 || fx.nextStats.warmth < 0));
+  return bad ? 'eventBad' : 'eventGood';
+}
+
+function chooseEvent(idx) {
+  const de = state.dailyEvent;
+  if (!de || de.status !== 'pending') return;
+  const ev = CFG.eventById(de.id);
+  const choice = ev && ev.choices[idx];
+  if (!choice) return;
+  let fx = choice.eff || {}, resultText = choice.result || '';
+  if (choice.outcomes && choice.outcomes.length) {   // 확률형 선택지 (정체불명의 상자 등)
+    const r = Math.random();
+    let acc = 0, pick = choice.outcomes[choice.outcomes.length - 1];
+    for (const o of choice.outcomes) { acc += o.p; if (r < acc) { pick = o; break; } }
+    fx = pick.eff || {}; resultText = pick.result || resultText; de.outcome = pick.id || '';
+  }
+  applyEventFx(fx);
+  de.status = 'done'; de.choiceId = idx; de.result = resultText;
+  state.statsLife.events = (state.statsLife.events || 0) + 1;
+  state.lastEventId = de.id;
+  modalOpts = { showResult: true, result: resultText, ignored: false };
+  audio.play(choiceFxSound(fx));
+  particles.spawn(new THREE.Vector3(heroX, heroY + 1.4, heroZ), 0xffe14a, 10, 2.6, { upV: 2.8 });
+  clearEventScenes('choice');
+  renderModal();
+  save();
+}
+
+function applyIgnore(de, ev) {
+  const ig = (ev && ev.ignore) || {};
+  if (ig.eff) applyEventFx(ig.eff);
+  de.status = 'ignored'; de.choiceId = null;
+  de.result = ig.text || `${ev ? ev.title : ''} — 그냥 지나갔어요.`;
+  state.lastEventId = de.id;
+  clearEventScenes('ignored');
+  save();
+}
+
+function ignoreDailyEvent() {
+  const de = state.dailyEvent;
+  const ev = de && CFG.eventById(de.id);
+  if (!de || !ev || de.status !== 'pending') return;
+  applyIgnore(de, ev);
+  modalOpts = { showResult: true, result: de.result, ignored: true };
+  audio.play('click');
+  renderModal();
+}
+
+function makeSkyPlane() {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.55, metalness: 0.2 });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xe2553a, roughness: 0.6 });
+  const fus = new THREE.Mesh(new THREE.CapsuleGeometry(0.6, 5.2, 4, 8), bodyMat);
+  fus.rotation.z = Math.PI / 2; g.add(fus);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.6, 1.4, 10), bodyMat);
+  nose.rotation.z = -Math.PI / 2; nose.position.x = 3.9; g.add(nose);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.14, 9.5), bodyMat);
+  wing.position.set(0.4, -0.1, 0); g.add(wing);
+  const tailWing = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 3.6), bodyMat);
+  tailWing.position.set(-3.2, 0.15, 0); g.add(tailWing);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 0.14), redMat);
+  fin.position.set(-3.3, 0.8, 0); g.add(fin);
+  g.scale.setScalar(1.3);
+  return g;
+}
+
+// 3D 씬 연출 — 상자·비행기·돌고래 물보라·발자국·통나무·파티클 등 (가능한 만큼)
+function stageEventScene(ev) {
+  clearEventScenes('swap');
+  const hth = Math.atan2(heroZ, heroX);
+  const onRing = (th, mul) => { const R = CFG.islandRadius(th) * mul; return { x: Math.cos(th) * R, z: Math.sin(th) * R }; };
+
+  if (ev.id === 'mystery_box') {
+    const p = onRing(hth + 0.16, 0.90);
+    const y = Math.max(0.3, CFG.terrainHeight(p.x, p.z));
+    const g = makeDrift('crate', 700 + state.day);
+    g.position.set(p.x, y + 0.02, p.z);
+    scene.add(g);
+    const tag = makeTag('정체불명의 상자', 'box');
+    pushEventScene({
+      id: 'mystery_box',
+      update(dt, t) {
+        g.position.y = y + 0.02 + Math.max(0, Math.sin(t * 1.6)) * 0.04;
+        g.rotation.y += dt * 0.12;
+        setTag(tag, p.x, y + 1.3, p.z, false, dist2(heroX, heroZ, p.x, p.z) < 30);
+      },
+      dispose() { scene.remove(g); tag.remove(); particles.spawn(new THREE.Vector3(p.x, y + 0.6, p.z), 0xffe14a, 12, 3.6, { upV: 3.4 }); },
+    });
+    return;
+  }
+
+  if (ev.id === 'plane') {
+    const plane = makeSkyPlane();
+    const from = new THREE.Vector3(-74, 30, -36), to = new THREE.Vector3(74, 31, 8);
+    plane.position.copy(from);
+    plane.rotation.y = Math.atan2(-(to.z - from.z), to.x - from.x);
+    scene.add(plane);
+    let tAcc = 0, sounded = false;
+    pushEventScene({
+      id: 'plane',
+      update(dt) {
+        tAcc += dt;
+        const k = clamp(tAcc / 17, 0, 1);
+        plane.position.lerpVectors(from, to, k);
+        if (!sounded) { sounded = true; audio.play('plane'); }
+        if (k >= 1 && plane.visible) plane.visible = false;
+      },
+      dispose() { scene.remove(plane); },
+    });
+    return;
+  }
+
+  if (ev.id === 'dolphins') {
+    const th = hth + 0.9;
+    const R = CFG.islandRadius(th) + 6.5;
+    const sea = { x: Math.cos(th) * R, z: Math.sin(th) * R };
+    let tAcc = 0, n = 0;
+    pushEventScene({
+      id: 'dolphins',
+      update(dt) {
+        tAcc += dt;
+        if (tAcc > 0.8 && n < 5) {
+          tAcc = 0; n++;
+          particles.spawn(new THREE.Vector3(sea.x + (Math.random() - 0.5) * 3, 0.4, sea.z + (Math.random() - 0.5) * 3), 0x8fe6ff, 8, 2.2, { upV: 5, grav: 7 });
+          if (n === 1) audio.play('chirp');
+        }
+      },
+      dispose() {},
+    });
+    return;
+  }
+
+  if (ev.id === 'fish_school') {
+    let tAcc = 0, n = 0;
+    pushEventScene({
+      id: 'fish_school',
+      update(dt) {
+        tAcc += dt;
+        if (tAcc > 0.7 && n < 4) {
+          tAcc = 0; n++;
+          const a = Math.random() * 6.28, rr = 0.8 + Math.random() * 2.4;
+          particles.spawn(new THREE.Vector3(CFG.POND.x + Math.cos(a) * rr, CFG.POND.waterY + 0.1, CFG.POND.z + Math.sin(a) * rr), 0x8fe6ff, 7, 2, { upV: 3.2 });
+          if (n === 1) audio.play('splash');
+        }
+      },
+      dispose() {},
+    });
+    return;
+  }
+
+  if (ev.id === 'storm_sign') {
+    if (state.weather === 'sunny') { state.weather = 'cloudy'; forceAtmo(); }   // 서쪽 하늘에 먹구름
+    let tAcc = 0, rung = false;
+    pushEventScene({
+      id: 'storm_sign',
+      update(dt) {
+        tAcc += dt;
+        if (!rung && tAcc > 0.5) { rung = true; audio.play('rumble'); }
+        if (tAcc > 1.0 && tAcc < 5 && Math.random() < dt * 7) {
+          particles.spawn(new THREE.Vector3(heroX + (Math.random() - 0.5) * 7, heroY + 3.2, heroZ + (Math.random() - 0.5) * 7), 0x8b98a8, 1, 2.6, { upV: 1.6 });
+        }
+      },
+      dispose() {},
+    });
+    return;
+  }
+
+  if (ev.id === 'berry_bloom') {
+    const bush = nodes.find(n => n.type === 'bush' && n.active && dist2(n.x, n.z, heroX, heroZ) < 30) || nodes.find(n => n.type === 'bush' && n.active);
+    let tAcc = 0, n = 0;
+    pushEventScene({
+      id: 'berry_bloom',
+      update(dt) {
+        tAcc += dt;
+        if (tAcc > 0.5 && n < 3) {
+          tAcc = 0; n++;
+          const b = bush || { x: heroX, z: heroZ, baseY: heroY };
+          particles.spawn(new THREE.Vector3(b.x, b.baseY + 0.9, b.z), 0xe8404f, 6, 2.2, { upV: 2.6 });
+        }
+      },
+      dispose() {},
+    });
+    return;
+  }
+
+  if (ev.id === 'treasure_shard') {
+    const rock = nodes.find(n => n.type === 'rock' && n.active && dist2(n.x, n.z, heroX, heroZ) < 30) || nodes.find(n => n.type === 'rock' && n.active);
+    let tAcc = 0, n = 0;
+    pushEventScene({
+      id: 'treasure_shard',
+      update(dt) {
+        tAcc += dt;
+        if (tAcc > 0.6 && n < 3) {
+          tAcc = 0; n++;
+          const r = rock || { x: heroX, z: heroZ, baseY: heroY };
+          particles.spawn(new THREE.Vector3(r.x, r.baseY + 1.1, r.z), 0xffe14a, 6, 2, { upV: 2.2 });
+        }
+      },
+      dispose() {},
+    });
+    return;
+  }
+
+  if (ev.id === 'chill_morning') {
+    let tAcc = 0, n = 0;
+    pushEventScene({
+      id: 'chill_morning',
+      update(dt) {
+        tAcc += dt;
+        if (tAcc > 0.5 && n < 5) {
+          tAcc = 0; n++;
+          particles.spawn(new THREE.Vector3(heroX + (Math.random() - 0.5) * 1.1, heroY + 1.5, heroZ + (Math.random() - 0.5) * 1.1), 0xe4f4ff, 3, 0.7, { upV: 0.7, grav: -0.4, life: 1.3 });
+        }
+      },
+      dispose() {},
+    });
+    return;
+  }
+
+  if (ev.id === 'drought') {
+    let tAcc = 0, n = 0;
+    pushEventScene({
+      id: 'drought',
+      update(dt) {
+        tAcc += dt;
+        if (tAcc > 1.1 && n < 3) {
+          tAcc = 0; n++;
+          particles.spawn(new THREE.Vector3(heroX + (Math.random() - 0.5) * 4, heroY + 0.4, heroZ + (Math.random() - 0.5) * 4), 0xffd27a, 6, 1.2, { upV: 1.0, grav: -0.5, life: 1.1 });
+        }
+      },
+      dispose() {},
+    });
+    return;
+  }
+
+  if (ev.id === 'survivor_trace' || ev.id === 'night_tracks') {
+    const trace = ev.id === 'survivor_trace';
+    const mat = new THREE.MeshBasicMaterial({ color: trace ? 0x5a4326 : 0x2a1c12, transparent: true, opacity: 0.55, depthWrite: false });
+    const geo = new THREE.CircleGeometry(trace ? 0.22 : 0.16, 10);
+    geo.rotateX(-Math.PI / 2);
+    const marks = [];
+    const ang = hth + 0.25;
+    const dir = trace ? 1 : -1;
+    for (let i = 0; i < (trace ? 7 : 5); i++) {
+      const d = 1.4 + i * 1.05;
+      const side = (i % 2 ? 1 : -1) * 0.28;
+      const mx = heroX + Math.cos(ang) * d * dir + Math.cos(ang + Math.PI / 2) * side;
+      const mz = heroZ + Math.sin(ang) * d * dir + Math.sin(ang + Math.PI / 2) * side;
+      const my = CFG.terrainHeight(mx, mz);
+      if (my < 0.42) continue;
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(mx, my + 0.03, mz);
+      m.scale.set(1, 1, 1.7);
+      m.rotation.y = ang;
+      scene.add(m); marks.push(m);
+    }
+    pushEventScene({
+      id: ev.id, update() {},
+      dispose() { for (const m of marks) scene.remove(m); geo.dispose(); mat.dispose(); },
+    });
+    return;
+  }
+
+  if (ev.id === 'drift_wood') {
+    const logs = [];
+    for (let i = 0; i < 3; i++) {
+      const p = onRing(hth + 0.10 + i * 0.09, 0.93);
+      const y = CFG.terrainHeight(p.x, p.z);
+      if (y < 0.2) continue;
+      const lg = makeLog(7700 + i + state.day);
+      lg.position.set(p.x, y, p.z);
+      lg.rotation.y = hth + i * 0.5;
+      scene.add(lg); logs.push(lg);
+    }
+    pushEventScene({
+      id: 'drift_wood', update() {},
+      dispose() { for (const l of logs) scene.remove(l); },
+    });
+    return;
+  }
+
+  // 기본 연출: 반짝이는 파티클
+  particles.spawn(new THREE.Vector3(heroX, heroY + 1.2, heroZ), 0xffe14a, 8, 2.4, { upV: 2.6 });
+  pushEventScene({ id: ev.id, update() {}, dispose() {} });
+}
+
+// ─────────────────────────────────────────────────────────────
 //  제작 · 목표
 // ─────────────────────────────────────────────────────────────
 function craft(recipeId) {
@@ -1227,6 +1653,7 @@ function craft(recipeId) {
   if (r.needsBench && !buildingNear('workbench', 4.0)) { toast('작업대 가까이에서 만들 수 있어요', 'warn'); audio.play('error'); return; }
   if (!canAfford(r.cost)) { toast('재료가 부족해요: ' + missingText(r.cost), 'warn'); audio.play('error'); return; }
   payCost(r.cost);
+  spendStamina(4);
   if (r.out.tool) {
     state.tools[r.out.tool] = true;
     state.equipped = r.out.tool;
@@ -1343,10 +1770,15 @@ function openModal(kind, opts = {}) {
   $('modal-backdrop').classList.remove('hidden');
   $('modal-body').scrollTop = 0;
   renderModal();
-  audio.play('click');
+  audio.play(kind === 'event' ? 'event' : 'click');
 }
 function closeModal() {
   if (!modalOpen) return;
+  // V0.4: 선택하지 않고 이벤트 모달을 닫으면 '무시'로 처리 (같은 날 다시 뜨지 않는다)
+  if (modalOpen === 'event' && state.dailyEvent && state.dailyEvent.status === 'pending' && !(modalOpts && modalOpts.showResult)) {
+    const de = state.dailyEvent, ev = CFG.eventById(de.id);
+    if (ev) applyIgnore(de, ev);
+  }
   modalOpen = null;
   $('modal-backdrop').classList.add('hidden');
 }
@@ -1460,6 +1892,7 @@ function renderModal() {
     h += `<div class="kv"><span>지은 건물</span><b>${state.buildings.length}개</b></div>`;
     h += `<div class="kv"><span>벌목 / 채석</span><b>${state.statsLife.chopped} / ${state.statsLife.mined}회</b></div>`;
     h += `<div class="kv"><span>멧돼지 격퇴 / 습격</span><b>${state.statsLife.boars || 0} / ${state.statsLife.raids || 0}회</b></div>`;
+    h += `<div class="kv"><span>겪은 사건</span><b>${state.statsLife.events || 0}회</b></div>`;
     h += `<div style="height:8px"></div>`;
     h += `<button class="opt-btn" data-act="open-stage">${icon('stage')}<div><div>성장 단계 · 숙련도 보기</div><div class="od">다음 단계 조건과 해금, 벌목·채석·낚시 숙련도, 엔딩 도감</div></div></button>`;
     h += `<button class="opt-btn" data-act="toggle-sound">${icon(state.muted ? 'mute' : 'sound')}<div><div>${state.muted ? '소리 켜기' : '소리 끄기'}</div><div class="od">파도·벌목·모닥불 등 모든 효과음</div></div></button>`;
@@ -1467,7 +1900,7 @@ function renderModal() {
     h += `<button class="opt-btn" data-act="newgame">${icon('house')}<div><div>${confirmNewGame ? '정말 처음부터? 한 번 더 누르세요!' : '무인도에 다시 불시착 (처음부터)'}</div><div class="od">모든 진행을 지우고 DAY 1로 돌아가요</div></div></button>`;
     h += `<div class="sec-title">조작 방법</div>`;
     h += `<div class="muted-note">· PC: <b>WASD / 방향키</b> 이동 · <b>스페이스·E</b> 행동 · <b>1~8</b> 핫바 · <b>드래그</b> 카메라 회전 · <b>휠</b> 확대/축소<br>· 모바일: 왼쪽 <b>조이스틱</b> 이동 · 오른쪽 <b>행동</b> 버튼 · 한 손가락 드래그 회전 · 두 손가락 핀치 확대</div>`;
-    h += `<div class="sec-title">게임 정보</div><div class="muted-note">무인도에서 살아남기 (SURVIVAL ISLAND : THE LAST CASTAWAY) · V0.3 · Three.js 3D 쿼터뷰 생존·건설 웹게임</div>`;
+    h += `<div class="sec-title">게임 정보</div><div class="muted-note">무인도에서 살아남기 (SURVIVAL ISLAND : THE LAST CASTAWAY) · V0.4 · Three.js 3D 쿼터뷰 생존·건설 웹게임</div>`;
     body.innerHTML = h;
     if (confirmNewGame) body.querySelector('[data-act="newgame"]').classList.add('danger');
     return;
@@ -1505,6 +1938,30 @@ function renderModal() {
       const how = k === 'escape' ? '뗏목 완성 → 탈출' : k === 'rescue' ? '봉화 피우기 → 구조' : '자급자족 설비 → 남기기';
       h += `<div class="end-row ${has ? 'got' : ''}">${icon(e.icon)}<span>${e.name}</span><span class="elock">${has ? '달성 ✓' : how}</span></div>`;
     }
+    body.innerHTML = h;
+    return;
+  }
+
+  if (modalOpen === 'event') {
+    // V0.4 일일 이벤트: 선택지 화면 / 결과 화면
+    const de = state.dailyEvent;
+    const ev = de && CFG.eventById(de.id);
+    title.textContent = '오늘의 사건';
+    if (!ev) { body.innerHTML = '<div class="empty-note">오늘은 특별한 일이 없었어요.</div>'; return; }
+    const tone = CFG.EVENT_TONES[ev.tone] || { name: '' };
+    if (modalOpts && modalOpts.showResult) {
+      const sub = modalOpts.ignored ? '선택하지 않고 지나갔어요' : '선택의 결과';
+      body.innerHTML = `<div class="ev-hero tone-${ev.tone}"><div class="ev-ic">${icon(ev.icon)}</div><div class="ev-head"><span class="ev-tag">${tone.name}</span><b>${ev.title}</b><div class="muted-note">DAY ${de.day} · ${sub}</div></div></div>`
+        + `<div class="ev-result-box"><p>${modalOpts.result || de.result || ''}</p></div>`
+        + `<button class="btn ev-ok" data-act="event-close">확인</button>`;
+      return;
+    }
+    let h = `<div class="ev-hero tone-${ev.tone}"><div class="ev-ic">${icon(ev.icon)}</div><div class="ev-head"><span class="ev-tag">${tone.name}</span><b>${ev.title}</b><div class="muted-note">DAY ${de.day} 아침 · 어떻게 할까요?</div></div></div>`;
+    h += `<p class="ev-desc">${ev.desc}</p><div class="ev-choices">`;
+    ev.choices.forEach((c, i) => {
+      h += `<button class="ev-choice" data-act="event-choice:${i}"><span class="ev-num">${i + 1}</span><span class="ev-c-body"><span class="ev-c-label">${c.label}</span><span class="ev-c-hint">${c.hint || ''}</span></span></button>`;
+    });
+    h += `</div><button class="ev-ignore" data-act="event-ignore">그냥 지나간다 — 선택하지 않기</button>`;
     body.innerHTML = h;
     return;
   }
@@ -1563,6 +2020,9 @@ $('modal-body').addEventListener('click', e => {
   }
   else if (act === 'sleep') { sleepThroughNight(); }
   else if (act === 'rest') { doRest(); }
+  else if (act === 'event-choice') { chooseEvent(Number(arg)); }
+  else if (act === 'event-ignore') { ignoreDailyEvent(); }
+  else if (act === 'event-close') { closeModal(); }
   else if (act === 'rescue-go') { chooseRescue(); }
   else if (act === 'rescue-stay') { refuseRescue(); }
   else if (act === 'paradise') { openModal('paradise'); }
@@ -1651,11 +2111,17 @@ function advanceDay() {
     }
     applyNodeVisual(n);
   }
+  // V0.4: 가뭄 이벤트의 이월 효과 — 오늘 아침 빗물 수집량 변화
+  const cMod = state.eventMods.collector || 0;
+  state.eventMods.collector = 0;
   for (const b of buildings) {
     if (b.type === 'collector') {
-      b.entry.charge = Math.min(3, (b.entry.charge || 0) + (state.weather === 'rain' ? 2 : 1));
+      b.entry.charge = clamp((b.entry.charge || 0) + (state.weather === 'rain' ? 2 : 1) + cMod, 0, 3);
       syncCollector(b);
     }
+  }
+  if (cMod && buildings.some(b => b.type === 'collector')) {
+    toast(cMod < 0 ? '💧 가뭄의 여파로 빗물 수집기에 물이 평소보다 적게 고였어요' : '💧 빗물 수집기에 물이 평소보다 많이 고였어요', cMod < 0 ? 'warn' : 'good');
   }
   // V0.3: 텃밭 수확 (매일 아침 열매 +2 · 멧돼지가 짓밟은 날은 쉰다)
   let harvest = 0;
@@ -1683,10 +2149,27 @@ function advanceDay() {
     audio.play('ship');
     toast('🚢 멀리서 구조선이 다가와요! 봉화대로 가서 배를 향해 응답하세요!', 'good');
   }
+  // V0.4: 어젯밤 이벤트의 이월 효과(nextStats·nextItems)를 아침에 적용
+  const em = state.eventMods;
+  const dawnParts = [];
+  for (const [k, v] of Object.entries(em.nextStats || {})) {
+    if (!v || !STAT_META[k]) continue;
+    state.stats[k] = clamp(state.stats[k] + v, 0, 100);
+    dawnParts.push(`${STAT_META[k].name} ${v > 0 ? '+' : ''}${v}`);
+  }
+  for (const [k, v] of Object.entries(em.nextItems || {})) {
+    if (!v || !CFG.ITEM_META[k]) continue;
+    state.inv[k] = Math.max(0, (state.inv[k] || 0) + v);
+    dawnParts.push(`${CFG.ITEM_META[k].name} ${v > 0 ? '+' : ''}${v}`);
+  }
+  em.nextStats = {}; em.nextItems = {};
+  if (dawnParts.length) toast(`🌅 어젯밤 사건의 여파 — ${dawnParts.join(', ')}`, 'warn');
+  clearEventScenes('dawn');
   spawnDrift();
   forceAtmo();
   refreshStage();
   updateGoalCard();
+  rollDailyEvent();   // V0.4: 새 날의 일일 이벤트 판정 (하루 한 번 · 같은 날 중복 없음)
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1707,6 +2190,7 @@ function save() {
 function newGame() {
   try { localStorage.removeItem(CFG.SAVE_KEY); } catch (e) { /* noop */ }
   removeBoar();
+  clearEventScenes('new');
   for (const b of buildings) { scene.remove(b.group); b.tagEl?.remove(); }
   buildings.length = 0;
   cancelPlacing();
@@ -1989,6 +2473,46 @@ $('modal-close').addEventListener('click', closeModal);
 $('modal-backdrop').addEventListener('click', e => { if (e.target === $('modal-backdrop') && modalOpen !== 'gameover') closeModal(); });
 $('btn-place-ok').addEventListener('click', () => { ensureAudio(); tryPlaceConfirm(); });
 $('btn-place-cancel').addEventListener('click', cancelPlacing);
+$('btn-place-follow').addEventListener('click', () => {
+  ensureAudio();
+  if (placing) { placing.anchor = null; placing.fwd = { x: camDir.x, z: camDir.z }; audio.play('click'); }
+});
+
+// V0.4: 배치 중 지면을 톡 탭/클릭하면 그 자리로 미리보기를 옮긴다 (끌면 카메라 회전은 그대로)
+const groundRay = new THREE.Raycaster();
+const groundNdc = new THREE.Vector2();
+function screenToGround(cx, cy) {
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  groundNdc.set(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
+  groundRay.setFromCamera(groundNdc, camera);
+  if (world.terrain) {
+    const hits = groundRay.intersectObject(world.terrain, false);
+    if (hits.length) return { x: hits[0].point.x, z: hits[0].point.z };
+  }
+  const o = groundRay.ray.origin, d = groundRay.ray.direction;
+  if (Math.abs(d.y) < 1e-4) return null;
+  const t = (1.4 - o.y) / d.y;
+  if (t <= 0) return null;
+  return { x: o.x + d.x * t, z: o.z + d.z * t };
+}
+let placePointer = null;
+canvas.addEventListener('pointerdown', e => {
+  if (!placing) return;
+  placePointer = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+});
+canvas.addEventListener('pointerup', e => {
+  if (!placing || !placePointer || e.pointerId !== placePointer.id) { placePointer = null; return; }
+  const moved = Math.hypot(e.clientX - placePointer.x, e.clientY - placePointer.y);
+  const tapMs = performance.now() - placePointer.t;
+  placePointer = null;
+  if (moved > 10 || tapMs > 450) return;   // 카메라 회전 드래그는 무시
+  const p = screenToGround(e.clientX, e.clientY);
+  if (!p) return;
+  if (dist2(p.x, p.z, heroX, heroZ) > 26) return;   // 너무 먼 곳은 무시
+  placing.anchor = { x: p.x, z: p.z };
+  audio.play('click');
+});
 $('stage-chip').addEventListener('click', () => { ensureAudio(); openModal('stage'); });
 
 // ─────────────────────────────────────────────────────────────
@@ -2095,7 +2619,14 @@ function updateSim(dt) {
   const nightWindow = state.hour >= 19.6 || state.hour < 4.4;
   if (!boar && nightWindow && nightKey >= 2 && state.lastRaidNight !== nightKey) {
     state.lastRaidNight = nightKey;
-    const p = Math.min(0.95, 0.55 + 0.15 * (state.raidMiss || 0));
+    let p = Math.min(0.95, 0.55 + 0.15 * (state.raidMiss || 0));
+    // V0.4: 오늘의 이벤트 선택이 오늘 밤 습격 확률을 바꿔 둘 수 있다
+    const emod = state.eventMods;
+    if (emod && emod.raidNight === nightKey && emod.raidProb) {
+      p = clamp(p + emod.raidProb, 0.05, 0.95);
+      toast(emod.raidProb > 0 ? '🌙 오늘 밤은 평소보다 멧돼지가 올 확률이 높아요' : '🌙 오늘 밤은 평소보다 멧돼지가 덜 올 거예요', emod.raidProb > 0 ? 'warn' : 'good');
+      emod.raidProb = 0; emod.raidNight = 0;
+    }
     if (Math.random() < p) { state.raidMiss = 0; spawnBoar(); }
     else { state.raidMiss = (state.raidMiss || 0) + 1; }
     save();
@@ -2105,7 +2636,8 @@ function updateSim(dt) {
   const night = world.sky.night;
   const nearFire = !!buildingNear('campfire', 4.8);
   const inShelter = !!buildingNear('shelter', 3.8);
-  st.stamina += (movingNow ? -1.7 : 8.0) * dt;
+  // V0.4 밸런스: 이동하면 스태미나가 눈에 띄게 줄고, 가만히 있을 때만 천천히 회복된다
+  st.stamina += (movingNow ? -2.2 : 2.4) * dt;
   st.hunger -= (0.075 + (movingNow ? 0.02 : 0)) * dt * (state.weather === 'rain' ? 0.95 : 1);
   st.thirst -= (0.10 + (movingNow ? 0.02 : 0)) * dt * (state.weather === 'rain' ? 0.85 : 1);
   let wTarget = night > 0.5 ? (nearFire ? 98 : inShelter ? 84 : 40) : 74;
@@ -2137,6 +2669,14 @@ function updateSim(dt) {
     else if (st.hunger < 18) { toast('🍖 배가 고파요! 열매·야자를 먹으세요', 'warn'); lastWarnAt = simTime; }
     else if (st.warmth < 22) { toast('🥶 몸이 얼어요! 모닥불이나 쉘터로 가세요', 'warn'); lastWarnAt = simTime; }
     else if (st.sanity < 20) { toast('🧠 정신력이 바닥이에요. 모닥불 옆에서 쉬어 주세요', 'warn'); lastWarnAt = simTime; }
+    else if (st.stamina < 15) { toast('🥵 스태미나가 바닥이에요! 잠깐 쉬거나 음식을 먹으세요 (채집·건설이 느려져요)', 'warn'); lastWarnAt = simTime; }
+  }
+
+  // V0.4: 아침이 되면 오늘의 일일 이벤트가 기다리고 있다 (하루 한 번 · 선택/무시 전까지)
+  const deNow = state.dailyEvent;
+  if (deNow && deNow.status === 'pending' && deNow.day === state.day && !modalOpen && !placing
+      && state.hour >= 6 && state.hour < 12 && !boar) {
+    openDailyEvent();
   }
 }
 
@@ -2230,6 +2770,7 @@ function step(dt) {
     if (b.update) b.update(dt, timeSec, night, state);
   }
 
+  for (const s of eventScenes) { try { s.update && s.update(dt, timeSec); } catch (err) { console.warn(err); } }
   particles.update(dt);
 
   // 오디오: 모닥불 소리
@@ -2321,7 +2862,7 @@ function boot() {
     },
     get nodesNear() { return nodes.filter(n => n.active && dist2(heroX, heroZ, n.x, n.z) < 8).map(n => ({ type: n.type, x: +n.x.toFixed(1), z: +n.z.toFixed(1), d: +dist2(heroX, heroZ, n.x, n.z).toFixed(2), h: n.hits, c: n.charges })); },
     get pond() { return CFG.POND; },
-    get placing() { return placing ? { type: placing.type, valid: placing.valid, x: +placing.x.toFixed(2), z: +placing.z.toFixed(2) } : null; },
+    get placing() { return placing ? { type: placing.type, valid: placing.valid, x: +placing.x.toFixed(2), z: +placing.z.toFixed(2), issue: placing.issue || null, anchored: !!placing.anchor, label: $('place-label').textContent } : null; },
     get dock() { return { shore: CFG.DOCK.shore, end: CFG.DOCK.end, raft: CFG.DOCK.raft }; },
     // ── V0.3 디버그/테스트 훅 ──
     get boar() { return boar ? { x: +boar.x.toFixed(2), z: +boar.z.toFixed(2), phase: boar.phase, speed: +boar.speed.toFixed(2), dist: +dist2(heroX, heroZ, boar.x, boar.z).toFixed(2) } : null; },
@@ -2333,6 +2874,26 @@ function boot() {
     get mastery() { return { chop: { xp: state.mastery.chop || 0, lv: CFG.masteryLevel('chop', state.mastery.chop || 0) }, mine: { xp: state.mastery.mine || 0, lv: CFG.masteryLevel('mine', state.mastery.mine || 0) }, fish: { xp: state.mastery.fish || 0, lv: CFG.masteryLevel('fish', state.mastery.fish || 0) } }; },
     get endings() { return { ...state.endings, rescueShip: state.rescueShip, paradiseReady: canChooseParadise() }; },
     triggerEnding,
+    // ── V0.4 디버그/테스트 훅 (일일 이벤트 · 배치) ──
+    get dailyEvent() {
+      const de = state.dailyEvent;
+      if (!de) return null;
+      const ev = CFG.eventById(de.id);
+      return { day: de.day, id: de.id, title: ev ? ev.title : '', tone: ev ? ev.tone : '', status: de.status, choiceId: de.choiceId, result: de.result || '', outcome: de.outcome || '', choiceCount: ev ? ev.choices.length : 0, desc: ev ? ev.desc : '' };
+    },
+    get eventMods() { return JSON.parse(JSON.stringify(state.eventMods)); },
+    get eventPool() { return CFG.DAILY_EVENTS.map(e => e.id); },
+    get eventScene() { return { active: eventScenes.length, ids: eventScenes.map(s => s.id) }; },
+    get eventMiss() { return state.eventMiss || 0; },
+    openDailyEvent(id) { return openDailyEvent(id || null); },
+    rollDailyEvent() { rollDailyEvent(); return state.dailyEvent ? state.dailyEvent.id : null; },
+    worldToScreen(x, y, z) {
+      const v = new THREE.Vector3(x, y, z).project(camera);
+      const rect = canvas.getBoundingClientRect();
+      return { x: Math.round(rect.left + (v.x * 0.5 + 0.5) * rect.width), y: Math.round(rect.top + (-v.y * 0.5 + 0.5) * rect.height) };
+    },
+    screenToGround(cx, cy) { const p = screenToGround(cx, cy); return p ? { x: +p.x.toFixed(2), z: +p.z.toFixed(2) } : null; },
+    placeAnchor(x, z) { if (!placing) return false; placing.anchor = (x === null || z === null) ? null : { x, z }; return true; },
     save, newGame, forceAtmo,
   };
   window.addEventListener('pointerdown', ensureAudio, { once: false });

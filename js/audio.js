@@ -197,6 +197,35 @@ export class SoundEngine {
         this.tone(165, 'sine', 0.9, 0.22, null, 0);
         this.tone(110, 'sine', 0.7, 0.24, null, 0.55);
         break;
+      // ── V0.4 일일 이벤트 효과음 ──
+      case 'event':
+        // 오늘의 사건 등장 — 호기심을 끄는 짧은 종소리
+        [523, 659, 880].forEach((f, i) => this.tone(f, 'triangle', 0.22, 0.2, null, i * 0.1));
+        this.tone(1318, 'sine', 0.3, 0.1, null, 0.3);
+        break;
+      case 'eventGood':
+        [659, 880, 1174].forEach((f, i) => this.tone(f, 'triangle', 0.16, 0.18, null, i * 0.07));
+        break;
+      case 'eventBad':
+        this.tone(330, 'square', 0.16, 0.12, 240);
+        this.tone(247, 'square', 0.22, 0.12, 165, 0.14);
+        break;
+      case 'rumble':
+        // 먼 천둥
+        this.noise(0.9, 'lowpass', 180, 0.45, 70, 0, 1.2);
+        this.tone(48, 'sine', 0.8, 0.3, 32, 0.05);
+        break;
+      case 'plane':
+        // 비행기 엔진 소리 — 가까워졌다 멀어짐
+        this.noise(1.4, 'bandpass', 240, 0.22, 420, 0, 2);
+        this.tone(92, 'sawtooth', 1.2, 0.1, 120, 0.1);
+        this.tone(120, 'sawtooth', 1.1, 0.08, 70, 0.9);
+        break;
+      case 'chirp':
+        // 돌고래 소리 — 높은 꺾임
+        this.tone(1250, 'sine', 0.16, 0.1, 2200);
+        this.tone(1800, 'sine', 0.14, 0.08, 1300, 0.16);
+        break;
       default: break;
     }
   }

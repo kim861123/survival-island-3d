@@ -69,6 +69,9 @@
   <symbol id="i-stage" viewBox="0 0 24 24"><circle cx="12" cy="9.5" r="5.6" fill="#ffd43a" stroke="#8a5a0c" stroke-width="1.3"/><path d="M12 6.4l1 2.1 2.3.3-1.7 1.6.4 2.3-2-1.1-2 1.1.4-2.3-1.7-1.6 2.3-.3z" fill="#fff8dc"/><path d="M8.2 14.2L6.5 21l5.5-2.6L17.5 21l-1.7-6.8" fill="#e0483a" stroke="#7c1520" stroke-width="1.2" stroke-linejoin="round"/></symbol>
   <symbol id="i-ship" viewBox="0 0 24 24"><path d="M3 15.5h18l-2.6 4.4H5.8z" fill="#3a7cc8" stroke="#173c6e" stroke-width="1.3" stroke-linejoin="round"/><rect x="7" y="11" width="10" height="4.5" fill="#e8e2d2" stroke="#4a4a4a" stroke-width="1.2"/><rect x="9.5" y="7.5" width="5" height="3.5" fill="#f4f0e4" stroke="#4a4a4a" stroke-width="1.2"/><rect x="14.5" y="5" width="1.8" height="6.5" fill="#d84a3a" stroke="#7c1520" stroke-width="1"/><path d="M2.5 21.5c1.6-1 3-1 4.5 0s3 1 4.5 0 3-1 4.5 0 3 1 4.5 0" stroke="#8fe6ff" stroke-width="1.5" fill="none" stroke-linecap="round"/></symbol>
   <symbol id="i-crown" viewBox="0 0 24 24"><path d="M3.5 18.5l-1-10 5.3 4L12 5l4.2 7.5 5.3-4-1 10z" fill="#ffd43a" stroke="#8a5a0c" stroke-width="1.3" stroke-linejoin="round"/><circle cx="3" cy="8" r="1.3" fill="#e8404f" stroke="#7c1520" stroke-width=".8"/><circle cx="12" cy="4.5" r="1.3" fill="#4fc8ff" stroke="#174a75" stroke-width=".8"/><circle cx="21" cy="8" r="1.3" fill="#e8404f" stroke="#7c1520" stroke-width=".8"/></symbol>
+  <symbol id="i-plane" viewBox="0 0 24 24"><path d="M21.5 10.6c0-.7-.6-1.3-1.3-1.3h-4.3l-3.9-5.9h-1.9l1.9 5.9H7.3L5.8 7.2H4.3l.9 3.4-.9 3.4h1.5l1.5-2.1h4.7l-1.9 5.9h1.9l3.9-5.9h4.3c.7 0 1.3-.6 1.3-1.3z" fill="#eef3f8" stroke="#46525e" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M4 9l2-4h12l2 4z" fill="#e0b06a" stroke="#5f3a14" stroke-width="1.3" stroke-linejoin="round"/><rect x="4" y="9" width="16" height="11.5" rx="1.5" fill="#c98a45" stroke="#5f3a14" stroke-width="1.3"/><path d="M12 9v11.5M8 5.5l-.6 3.5M16 5.5l.6 3.5" stroke="#5f3a14" stroke-width="1.2" fill="none"/></symbol>
+  <symbol id="i-gem" viewBox="0 0 24 24"><path d="M6.5 3.5h11l4 5.5-9.5 11.5L2.5 9z" fill="#6fd0ff" stroke="#174a75" stroke-width="1.3" stroke-linejoin="round"/><path d="M2.5 9h19M9 3.5L7.5 9 12 20.5 16.5 9 15 3.5" stroke="#d8f6ff" stroke-width="1.1" fill="none" stroke-linejoin="round"/></symbol>
 </svg>
 
 <div id="app">
@@ -148,7 +151,9 @@
   <!-- 건설 배치 바 -->
   <div id="place-bar" class="wood hidden">
     <span id="place-label">모닥불 배치</span>
+    <span id="place-sub">지면을 탭하거나 이동해서 위치를 옮기세요</span>
     <button id="btn-place-ok" class="btn">설치</button>
+    <button id="btn-place-follow" class="btn ghost">내 주변</button>
     <button id="btn-place-cancel" class="btn ghost">취소</button>
   </div>
 

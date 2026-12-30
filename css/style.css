@@ -243,8 +243,12 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
 #place-bar {
   position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%);
   display: flex; align-items: center; gap: 8px; padding: 7px 10px 7px 14px; z-index: 25; white-space: nowrap;
+  max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: center; row-gap: 4px;
 }
 #place-label { font-size: 14px; color: #ffe6b0; }
+#place-sub { font-size: 11.5px; color: #e7cfa4; opacity: .92; }
+#place-bar.invalid #place-label { color: #ffb09a; }
+#place-bar.valid #place-label { color: #c8f5a0; }
 .btn {
   padding: 6px 14px 5px; border-radius: 11px;
   background: linear-gradient(180deg, #f6d089, #d9933f);
@@ -449,8 +453,9 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
   #joy-base { width: 108px; height: 108px; }
   #joy-knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
 
-  #place-bar { bottom: calc(118px + env(safe-area-inset-bottom)); padding: 5px 8px 5px 11px; gap: 6px; }
-  #place-label { font-size: 12.5px; }
+  #place-bar { bottom: calc(118px + env(safe-area-inset-bottom)); padding: 5px 8px 5px 11px; gap: 6px; width: calc(100vw - 16px); }
+  #place-label { font-size: 12.5px; flex: 1 1 100%; text-align: center; white-space: normal; }
+  #place-sub { display: none; }
   .btn { font-size: 12.5px; padding: 5px 11px 4px; }
 
   #toasts { top: calc(316px + env(safe-area-inset-top)); max-width: 86vw; }
@@ -464,6 +469,15 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
   #modal { width: 100%; max-height: 76vh; border-radius: 20px 20px 0 0; padding: 10px 13px calc(14px + env(safe-area-inset-bottom)); border-bottom: none; }
   #modal-head { top: -10px; padding-top: 2px; }
   #modal-title { font-size: 19px; }
+  .ev-hero { padding: 8px 9px; gap: 8px; }
+  .ev-hero .ev-ic { width: 44px; height: 44px; }
+  .ev-hero .ev-ic .ic { width: 28px; height: 28px; }
+  .ev-head b { font-size: 16.5px; }
+  .ev-desc { font-size: 13px; margin-bottom: 8px; }
+  .ev-choice { min-height: 52px; padding: 8px 10px; }
+  .ev-c-label { font-size: 13.5px; }
+  .ev-c-hint { font-size: 11px; }
+  .ev-result-box p { font-size: 14px; }
   .card { padding: 7px 8px; gap: 8px; }
   .card .big-ic { width: 35px; height: 35px; }
   .card .name { font-size: 14px; }
@@ -471,6 +485,33 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
   .cost { font-size: 11px; }
   .mbtn span { letter-spacing: -.3px; }
 }
+
+/* ══════════════════════════════════════════════════════════
+   V0.4: 일일 이벤트 모달
+   ══════════════════════════════════════════════════════════ */
+.ev-hero { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 14px; border: 1.5px solid rgba(255,215,140,.35); background: rgba(0,0,0,.28); margin-bottom: 8px; }
+.ev-hero.tone-resource { background: linear-gradient(120deg, rgba(58,110,40,.62), rgba(0,0,0,.3)); border-color: rgba(160,230,120,.55); }
+.ev-hero.tone-threat { background: linear-gradient(120deg, rgba(140,54,28,.62), rgba(0,0,0,.3)); border-color: rgba(255,150,100,.6); }
+.ev-hero.tone-chance { background: linear-gradient(120deg, rgba(140,100,26,.62), rgba(0,0,0,.3)); border-color: rgba(255,220,120,.65); }
+.ev-hero.tone-mood { background: linear-gradient(120deg, rgba(34,86,128,.62), rgba(0,0,0,.3)); border-color: rgba(130,200,255,.6); }
+.ev-hero .ev-ic { width: 52px; height: 52px; flex: none; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.32); border: 2px solid rgba(255,225,160,.65); }
+.ev-hero .ev-ic .ic { width: 34px; height: 34px; }
+.ev-head { min-width: 0; }
+.ev-tag { display: inline-block; font-size: 11px; line-height: 1.5; padding: 0 8px; border-radius: 999px; background: rgba(0,0,0,.42); border: 1px solid rgba(255,225,160,.55); color: #ffe6a8; margin-right: 6px; vertical-align: 2px; }
+.ev-head b { font-family: 'Do Hyeon', 'Jua', sans-serif; font-weight: 400; font-size: 19px; color: #ffe2a4; letter-spacing: .5px; }
+.ev-desc { margin: 0 0 10px; font-size: 14px; line-height: 1.55; color: #f6e6c8; }
+.ev-choices { display: flex; flex-direction: column; gap: 8px; }
+.ev-choice { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; min-height: 54px; padding: 9px 11px; border-radius: 13px; background: rgba(0,0,0,.28); border: 1.5px solid rgba(255,215,140,.36); color: #fff2d8; font-size: 14.5px; touch-action: manipulation; }
+.ev-choice:active { transform: translateY(1px); background: rgba(255,210,120,.18); }
+.ev-choice .ev-num { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; background: radial-gradient(circle at 40% 32%, #ffe8b0, #e3a951 70%, #b0762c); border: 1.5px solid #7a4a1a; color: #4a2a0c; font-family: 'Do Hyeon', sans-serif; font-size: 14px; }
+.ev-c-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ev-c-label { font-size: 14.5px; color: #fff2d8; line-height: 1.3; }
+.ev-c-hint { font-size: 11.5px; color: #d8c29c; line-height: 1.35; }
+.ev-ignore { display: block; width: 100%; margin-top: 9px; padding: 10px 10px 9px; border-radius: 12px; border: 1.5px dashed rgba(255,215,140,.32); color: #dcc6a4; font-size: 12.5px; background: rgba(0,0,0,.14); touch-action: manipulation; }
+.ev-ignore:active { background: rgba(0,0,0,.32); }
+.ev-result-box { padding: 8px 4px 6px; border-radius: 13px; background: rgba(0,0,0,.26); border: 1.5px solid rgba(255,215,140,.3); margin-bottom: 10px; }
+.ev-result-box p { margin: 0; font-size: 15px; line-height: 1.55; color: #fbefd8; }
+.ev-ok { display: block; width: 100%; padding: 11px 12px 10px; font-size: 15.5px; margin-top: 4px; }
 
 /* 아주 낮은 화면(가로 모드 등) 보정 */
 @media (max-height: 520px) {
