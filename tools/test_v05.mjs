@@ -23,6 +23,17 @@ function watch(page, tag) {
   page.on('console', m => { if (m.type() === 'error') errors.push(`[${tag} console] ${m.text()}`); });
   page.on('pageerror', e => errors.push(`[${tag} pageerror] ${e.message} | ${(e.stack || '').split('\n').slice(1, 3).join(' | ')}`));
 }
+// V0.7: 반딧불이는 sin 위상으로 깜빡이므로(0.05~0.95) 순간 샘플 대신 1.6초간 최댓값을 잡는다
+async function peakFireflies(page, ms = 1600) {
+  return ev(page, (dur) => new Promise(res => {
+    let mx = 0; const t0 = performance.now();
+    (function f() {
+      const env = __island.fxStats.env;
+      if (env.fireflies.visible) mx = Math.max(mx, env.fireflies.opacity);
+      if (performance.now() - t0 >= dur) res(mx); else requestAnimationFrame(f);
+    })();
+  }), ms);
+}
 async function open(ctx, tag) {
   const page = await ctx.newPage();
   watch(page, tag);
@@ -373,6 +384,8 @@ async function runDesktop() {
   await ev(page, () => { __island.state.stats.stamina = 100; });
   await startFxRec(page);
   await timedSwing(page);
+  // V0.7: 실시간 250ms 대기는 게임 시간 스윙 완료(0.26s)보다 짧을 수 있어 farmInspect 발생을 기다린다
+  await waitFor(page, () => __island.fxStats.last && __island.fxStats.last.kind === 'farmInspect', 8000).catch(() => {});
   await page.waitForTimeout(250);
   const farmRec = await stopFxRec(page);
   ok('farm inspect: berry+leaf particles', (farmRec.last === 'farmInspect' || farmRec.kinds.includes('farmInspect')) && farmRec.maxActive >= 6, farmRec);
@@ -447,6 +460,7 @@ async function runDesktop() {
   await ev(page, () => { __island.setWeather('sunny'); __island.setHour(22.0); });
   await page.waitForTimeout(1500);
   R.env.night = await ev(page, () => __island.fxStats.env);
+  { const pk = await peakFireflies(page); R.env.night.fireflies.opacity = Math.max(R.env.night.fireflies.opacity, +pk.toFixed(3)); }
   log('env night', JSON.stringify(R.env.night));
   ok('night: fireflies visible (28 pooled points, opacity > 0.1)', R.env.night.fireflies.visible === true && R.env.night.fireflies.count === 28 && R.env.night.fireflies.opacity > 0.1, R.env.night.fireflies);
   await shoot(page, 'v05_desktop_night_fireflies.png');
@@ -612,6 +626,7 @@ async function runMobile() {
   await page.waitForTimeout(800);
   await page.tap('#hotbar .slot:nth-child(8)'); await page.waitForTimeout(600);
   M.night = await ev(page, () => ({ env: __island.fxStats.env, motion: __island.heroMotion }));
+  { const pk = await peakFireflies(page); M.night.env.fireflies.opacity = Math.max(M.night.env.fireflies.opacity, +pk.toFixed(3)); }
   log('mobile night', JSON.stringify({ ff: M.night.env.fireflies, torch: M.night.motion.torch }));
   ok('mobile night: fireflies visible + torch lit', M.night.env.fireflies.visible === true && M.night.env.fireflies.count === 28 && M.night.env.fireflies.opacity > 0.1 && M.night.motion.torch && M.night.motion.torch.intensity > 40, { ff: M.night.env.fireflies, torch: M.night.motion.torch });
   await shoot(page, 'v05_mobile_night_torch.png');
