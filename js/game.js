@@ -4,11 +4,11 @@
 // ═══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import * as CFG from './config.js';
-import { createWorld } from './world.js';
-import { createHero } from './hero.js';
-import { makePalm, makeLog, makeRock, makeBush, makeDrift, makeBuilding, makeBoar, makeCave, makeShipwreck, ParticlePool } from './props.js';
-import { SoundEngine } from './audio.js';
+import * as CFG from './config.js?v=0.7.1';
+import { createWorld } from './world.js?v=0.7.1';
+import { createHero } from './hero.js?v=0.7.1';
+import { makePalm, makeLog, makeRock, makeBush, makeDrift, makeBuilding, makeBoar, makeCave, makeShipwreck, ParticlePool } from './props.js?v=0.7.1';
+import { SoundEngine } from './audio.js?v=0.7.1';
 
 const $ = id => document.getElementById(id);
 const icon = (name, cls = 'ic') => `<svg class="${cls}"><use href="#i-${name}"></use></svg>`;
@@ -50,16 +50,100 @@ function applyViewportHeight() {
 applyViewportHeight();
 
 // ─────────────────────────────────────────────────────────────
+//  V0.7.1: WebGL 실패 안내 화면 — 로딩 화면을 닫고 원인·해결법·다시 시도 버튼을 보여 준다
+// ─────────────────────────────────────────────────────────────
+function detectWebglSupport() {
+  try {
+    if (typeof window.WebGLRenderingContext === 'undefined') return false;
+    const c = document.createElement('canvas');
+    return !!(c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl'));
+  } catch (e) { return false; }
+}
+function showWebglError(err) {
+  // 1) 로딩 화면 종료 — '섬에 불시착하는 중…' 에서 멈춰 있지 않게 한다
+  const loading = $('loading');
+  if (loading) {
+    loading.classList.add('out');
+    const lm = loading.querySelector('.load-msg');
+    if (lm) lm.textContent = '3D 화면을 준비하지 못했어요';
+    setTimeout(() => { if (loading && loading.parentNode) loading.remove(); }, 420);
+  }
+  // 2) 같은 탭에서 다시 시도해도 오류 화면·리스너가 하나만 남도록 하나의 박스만 재사용한다
+  let attempt = 0;
+  try { attempt = Number(sessionStorage.getItem('survival_island_webgl_retry') || 0) || 0; } catch (e) { /* noop */ }
+  const supported = detectWebglSupport();
+  const rawMsg = String((err && err.message) || err || 'WebGL context creation failed');
+  const reason = supported
+    ? '브라우저는 WebGL을 지원하지만 3D 그래픽 장치를 초기화하지 못했어요. 그래픽 메모리가 부족하거나 다른 탭이 그래픽을 많이 쓰고 있을 수 있어요.'
+    : '이 브라우저 또는 기기에서 WebGL(3D 그래픽)을 사용할 수 없어요. 하드웨어 가속이 꺼져 있거나, 브라우저가 WebGL을 지원하지 않거나, 그래픽 성능이 부족할 수 있어요.';
+  document.body.classList.add('no-webgl');
+  let box = $('glerr');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'glerr';
+    box.setAttribute('role', 'alert');
+    box.setAttribute('aria-live', 'assertive');
+    $('app').appendChild(box);
+  }
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div class="glerr-box">
+      <div class="glerr-ic">⚠️</div>
+      <h2>3D 화면을 시작할 수 없어요</h2>
+      <p class="glerr-msg" id="glerr-msg">${reason}</p>
+      <ul class="glerr-tips" id="glerr-tips">
+        <li><b>하드웨어 가속</b>이 꺼져 있다면 브라우저 설정에서 켜 주세요 (Chrome·Edge: 설정 → 시스템 → '하드웨어 가속 사용 가능한 경우 사용')</li>
+        <li>브라우저를 최신 버전으로 업데이트하거나, Chrome·Safari·Edge 같은 다른 브라우저로 열어 보세요</li>
+        <li>다른 탭을 닫고 기기를 한 번 다시 시작해 보세요</li>
+        <li>사파리·크롬 비공개(시크릿) 모드나 확장 프로그램이 3D 그래픽을 막고 있을 수 있어요</li>
+      </ul>
+      <button id="glerr-retry" class="btn glerr-retry" type="button">🔄 다시 시도</button>
+      <div class="glerr-code" id="glerr-code">오류: ${rawMsg.replace(/</g, '&lt;').slice(0, 200)}${attempt ? ` · 재시도 ${attempt}회` : ''}</div>
+    </div>`;
+  const retry = box.querySelector('#glerr-retry');
+  if (retry) retry.addEventListener('click', () => {
+    try { sessionStorage.setItem('survival_island_webgl_retry', String(attempt + 1)); } catch (e) { /* noop */ }
+    // 페이지를 새로 불러와 모듈 상태를 처음부터 다시 초기화한다 (씬·이벤트 리스너 중복 방지)
+    location.reload();
+  }, { once: true });
+  window.__islandBoot = { failed: 'webgl', supported, attempts: attempt + 1, message: rawMsg, at: Date.now() };
+}
+
+// ─────────────────────────────────────────────────────────────
 //  렌더러 · 씬 · 카메라
 // ─────────────────────────────────────────────────────────────
 const canvas = $('scene');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+let renderer = null;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (err) {
+  showWebglError(err);
+  // 로딩 화면·오류 화면만 남기고 나머지 초기화(씬·이벤트·저장)는 시작하지 않는다 (throw 없이 모듈 평가를 여기서 멈춤)
+  await new Promise(() => {});
+}
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.06;
+
+// V0.7.1: WebGL 컨텍스트 손실 방어 — 일시적으로 그래픽 장치가 끊겨도 멈춘 화면으로 보이지 않게 안내하고,
+// 복구되면(webglcontextrestored) 자동으로 다시 그린다.
+let ctxLost = false;
+function showCtxLost(on) {
+  const el = $('ctxlost');
+  if (el) el.classList.toggle('hidden', !on);
+}
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault();   // 복구(restore) 이벤트를 받기 위해 기본 동작 취소
+  ctxLost = true;
+  showCtxLost(true);
+});
+canvas.addEventListener('webglcontextrestored', () => {
+  ctxLost = false;
+  showCtxLost(false);
+});
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 600);
@@ -381,11 +465,22 @@ function spawnDrift(saved = null) {
   const nm = variant === 'chest' ? '표류물 보물상자' : variant === 'suitcase' ? '표류물 여행가방' : '표류물 통조림 상자';
   const tagEl = makeTag(nm, 'map');
   drift = { group, tagEl, x, z, variant, active: true, sink: 0, name: nm, bobPhase: Math.random() * 6 };
-  state.drift = { day: state.day, variant, x: +x.toFixed(2), z: +z.toFixed(2), active: 1 };
+  state.drift = { day: state.day, variant, x: +x.toFixed(2), z: +z.toFixed(2), active: 1, openedDay: 0 };
 }
 
-if (state.drift && state.drift.active) spawnDrift(state.drift);
-else spawnDrift();
+// V0.7.1: 표류물 중복 획득 방지 — 오늘 이미 연 표류물(같은 day · active 0)은 새로 만들지 않는다.
+//  · 오늘 아직 안 연 표류물 → 저장된 위치·종류 그대로 복원
+//  · 어제 표류물 · 기록 없음 → 오늘 몫 새 표류물 1회 생성 (다음 날 아침 advanceDay 에서도 spawnDrift 로 1회 생성)
+function initDriftForToday() {
+  const sd = state.drift;
+  if (sd && sd.day === state.day) {
+    if (sd.active) spawnDrift(sd);           // 아직 안 열었으면 위치·종류 유지
+    else drift = null;                       // 오늘 이미 열었음 → 다시 만들지 않음 (보상 중복 없음)
+    return;
+  }
+  spawnDrift();                              // 날이 바뀌었거나 기록이 없을 때 오늘 몫 1개
+}
+initDriftForToday();
 
 // ─────────────────────────────────────────────────────────────
 //  입력
@@ -1467,6 +1562,8 @@ function openDrift() {
   audio.play('build');
   particles.spawn(new THREE.Vector3(drift.x, 0.9, drift.z), 0xffe14a, 14, 4.5, { upV: 4 });
   drift.active = false;
+  // V0.7.1: 열었음을 저장 상태에도 기록 (active 0 · openedDay) — 새로고침해도 같은 날 다시 생성되지 않는다
+  state.drift = { ...(state.drift || {}), day: state.day, variant: v, x: +drift.x.toFixed(2), z: +drift.z.toFixed(2), active: 0, openedDay: state.day };
   state.driftOpened++;
   toast(`표류물을 열었어요! ${Object.entries(loot).map(([k, n]) => `${CFG.ITEM_META[k].name} +${n}`).join(', ')}`, 'good');
   checkGoals();
@@ -2500,7 +2597,7 @@ function renderModal() {
     h += `<button class="opt-btn" data-act="import-save">${icon('box')}<div><div>저장 파일 가져오기 (JSON)</div><div class="od">검증을 통과한 파일만 불러와요 — 잘못된 파일은 기존 저장을 덮어쓰지 않아요</div></div></button>`;
     h += `<div class="sec-title">조작 방법</div>`;
     h += `<div class="muted-note">· PC: <b>WASD/화살표</b> 이동 · <b>좌클릭</b> 이동/채집 · <b>우클릭 드래그(Q/E)</b> 회전 · <b>휠</b> 줌 · <b>Space</b> 행동 · <b>1~8</b> 핫바 · 배치 중 <b>R</b> 회전<br>· 모바일: 왼쪽 <b>조이스틱</b> 이동 · 오른쪽 <b>행동</b> 버튼 · 한 손가락 드래그 회전 · 두 손가락 핀치 확대</div>`;
-    h += `<div class="sec-title">게임 정보</div><div class="muted-note">무인도에서 살아남기 (SURVIVAL ISLAND : THE LAST CASTAWAY) · V0.7 · schemaVersion ${CFG.SCHEMA_VERSION} · Three.js 3D 쿼터뷰 생존·건설 웹게임</div>`;
+    h += `<div class="sec-title">게임 정보</div><div class="muted-note">무인도에서 살아남기 (SURVIVAL ISLAND : THE LAST CASTAWAY) · V${CFG.VERSION} · schemaVersion ${CFG.SCHEMA_VERSION} · Three.js 3D 쿼터뷰 생존·건설 웹게임</div>`;
     body.innerHTML = h;
     if (confirmNewGame) body.querySelector('[data-act="newgame"]').classList.add('danger');
     return;
@@ -2645,7 +2742,7 @@ $('modal-body').addEventListener('click', e => {
     $('btn-mute').innerHTML = icon(state.muted ? 'mute' : 'sound');
     renderModal(); save();
   }
-  else if (act === 'save') { save(); toast('저장했어요 💾', 'good'); }
+  else if (act === 'save') { if (save({ manual: true })) toast('저장했어요 💾', 'good'); }
   else if (act === 'boil') { boilWater(); }
   else if (act === 'bld-upgrade') { upgradeBuilding(modalOpts.b); }
   else if (act === 'bld-demolish') {
@@ -2944,7 +3041,12 @@ function advanceDay() {
 // ─────────────────────────────────────────────────────────────
 let saveTimer = 0;
 let lastSaveFailAt = -99;
-function save() {
+let lastSaveOkAt = 0;      // V0.7.1: 마지막으로 '실제' 저장에 성공한 시각 (실패한 저장은 갱신하지 않는다)
+let saveFailCount = 0;
+// 반환값: 성공 true · 실패 false (실패 시 기존 저장본은 그대로 보존된다)
+function save(opts) {
+  const manual = !!(opts && opts.manual);
+  const prevSavedAt = state.savedAt;
   try {
     state.nodes = nodes.map(n => n.type === 'palm' || n.type === 'bush'
       ? { a: 1, h: 1, c: n.charges, r: 0 }
@@ -2953,9 +3055,17 @@ function save() {
     state.schemaVersion = CFG.SCHEMA_VERSION;
     state.savedAt = Date.now();
     localStorage.setItem(CFG.SAVE_KEY, JSON.stringify(state));
+    lastSaveOkAt = state.savedAt;
+    return true;
   } catch (e) {
-    // 저장 공간 부족·비공개 모드 등 — 사용자에게 알린다 (5초 자동 저장 스팸 방지)
-    if (timeSec - lastSaveFailAt > 20) { lastSaveFailAt = timeSec; toast('저장하지 못했어요 — 저장 공간이 부족하거나 비공개 모드일 수 있어요', 'warn'); }
+    // 실패: 마지막 저장 시각을 되돌리고(성공한 적 없음), 공간 부족·비공개 모드 안내 + JSON 백업을 안내한다
+    state.savedAt = prevSavedAt;
+    saveFailCount++;
+    if (manual || timeSec - lastSaveFailAt > 20) {
+      lastSaveFailAt = timeSec;
+      toast('저장하지 못했어요 — 저장 공간이 부족하거나 비공개 모드일 수 있어요. 설정 → 저장 파일 내보내기(JSON)로 백업해 두세요', 'warn');
+    }
+    return false;
   }
 }
 
@@ -3129,18 +3239,27 @@ function projectTo(x, y, z) {
   if (sx < -60 || sx > w + 60 || sy < -40 || sy > h + 40) return null;
   return { x: sx, y: sy };
 }
-function setTag(el, x, y, z, hot, visible = true) {
-  if (!el) return;
-  if (!visible) { if (el.style.display !== 'none') el.style.display = 'none'; return; }
-  const p = projectTo(x, y, z);
-  if (!p) { el.style.display = 'none'; return; }
-  if (el.style.display !== 'flex') el.style.display = 'flex';
-  el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -100%)`;
-  if (hot !== el.classList.contains('hot')) el.classList.toggle('hot', !!hot);
+// V0.7.1: 라벨 겹침 정리 — 화면 투영 좌표 기반 우선순위(현재 대상 > 멧돼지·표류물 > 랜드마크 > 건물 > 연못 > 자원) 순으로
+// 배치하고, 이미 놓인 라벨과 겹치면 건물·랜드마크는 위로 한 줄 비켜 놓고, 자원·연못 라벨은 숨긴다.
+//  * 현재 대상(hot)은 항상 제자리에 표시
+//  * 먼 자원(12.5m 초과)은 이름을 숨기고 아이콘만 간략 표시(compact)
+const LABEL_PRIO = { target: 100, boar: 90, drift: 85, landmark: 80, building: 60, pond: 55, sea: 50, node: 40 };
+function hideTag(el) { if (el && el.style.display !== 'none') el.style.display = 'none'; }
+function rectHits(r, list) {
+  for (const q of list) {
+    if (r.l < q.r - 1 && r.r > q.l + 1 && r.t < q.b - 1 && r.b > q.t + 1) return q;
+  }
+  return null;
 }
 function updateLabels() {
+  const cands = [];
+  const push = (el, wx, wy, wz, opt) => {
+    if (!el) return;
+    const hot = !!opt.hot;
+    cands.push({ el, x: wx, y: wy, z: wz, hot, prio: hot ? LABEL_PRIO.target : opt.prio, dist: opt.dist || 0, visible: opt.visible !== false, compact: !!opt.compact && !hot, shift: opt.shift !== false });
+  };
   for (const n of nodes) {
-    const near = dist2(heroX, heroZ, n.x, n.z) < 22;
+    const d = dist2(heroX, heroZ, n.x, n.z);
     const hot = !!(target && target.kind === 'node' && target.node === n);
     if (n.subEl) {
       // V0.6: 자원 재생 상태 표시 — 고갈(재생 중) / 남은 채집 횟수
@@ -3149,35 +3268,63 @@ function updateLabels() {
       else if (n.type === 'log' || n.type === 'rock') sub = n.active ? '' : `재생 중 · D-${Math.max(1, (n.respawnDay || state.day) - state.day)}`;
       if (n.subEl.textContent !== sub) n.subEl.textContent = sub;
     }
-    setTag(n.tagEl, n.x, n.anchorY, n.z, hot, near);
+    push(n.tagEl, n.x, n.anchorY, n.z, { hot, prio: LABEL_PRIO.node, dist: d, visible: d < 20, compact: d > 12.5, shift: false });
   }
   if (drift) {
-    const near = drift.active && dist2(heroX, heroZ, drift.x, drift.z) < 24;
-    setTag(drift.tagEl, drift.x, 1.35, drift.z, !!(target && target.kind === 'drift'), near);
+    const d = dist2(heroX, heroZ, drift.x, drift.z);
+    push(drift.tagEl, drift.x, 1.35, drift.z, { hot: !!(target && target.kind === 'drift'), prio: LABEL_PRIO.drift, dist: d, visible: drift.active && d < 24 });
   }
   if (boar) {
-    setTag(boar.tagEl, boar.x, boar.y + 1.9, boar.z, !!(target && target.kind === 'boar'), true);
+    push(boar.tagEl, boar.x, boar.y + 1.9, boar.z, { hot: !!(target && target.kind === 'boar'), prio: LABEL_PRIO.boar, dist: 0, visible: true });
   }
   for (const b of buildings) {
-    const near = dist2(heroX, heroZ, b.x, b.z) < 22;
+    const d = dist2(heroX, heroZ, b.x, b.z);
     let th = { campfire: 2.4, shelter: 4.6, workbench: 3.0, collector: 2.9, farm: 2.0, beacon: 4.6, raft: 4.2 }[b.type] || 2.6;
     if (b.level >= 2) th = { campfire: 3.2, shelter: 5.6, collector: 3.4, farm: 2.5 }[b.type] || th + 0.4;
-    setTag(b.tagEl, b.x, b.baseY + th, b.z, !!(target && target.kind === 'building' && target.b === b), near);
+    push(b.tagEl, b.x, b.baseY + th, b.z, { hot: !!(target && target.kind === 'building' && target.b === b), prio: LABEL_PRIO.building, dist: d, visible: d < 22 });
   }
   // V0.7: 동굴 · 난파선 태그
   for (const key of CFG.LANDMARK_ORDER) {
     const lm = landmarks[key];
-    const near = dist2(heroX, heroZ, lm.x, lm.z) < 28;
-    const hot = !!(target && target.kind === lm.key);
+    const d = dist2(heroX, heroZ, lm.x, lm.z);
     const sub = exploredToday(key) ? '오늘 탐색 완료 · 내일 다시' : (state.equipped === 'torch' ? '횃불 보너스' : '');
     if (lm.subEl.textContent !== sub) lm.subEl.textContent = sub;
-    setTag(lm.tagEl, lm.x, lm.y + lm.def.anchorY, lm.z, hot, near);
+    push(lm.tagEl, lm.x, lm.y + lm.def.anchorY, lm.z, { hot: !!(target && target.kind === lm.key), prio: LABEL_PRIO.landmark, dist: d, visible: d < 28 });
   }
   const pd = dist2(heroX, heroZ, CFG.POND.x, CFG.POND.z);
-  setTag(pondTag, CFG.POND.x, CFG.POND.waterY + 1.0, CFG.POND.z + CFG.POND.r - 0.4, !!(target && target.kind === 'pond'), pd < 24);
+  push(pondTag, CFG.POND.x, CFG.POND.waterY + 1.0, CFG.POND.z + CFG.POND.r - 0.4, { hot: !!(target && target.kind === 'pond'), prio: LABEL_PRIO.pond, dist: pd, visible: pd < 24, shift: false });
   // V0.6: 낚싯대를 들고 바닷가에 서면 바닷가 낚싯자리 태그
   const spNow = state.equipped === 'rod' ? seaSpot() : null;
-  setTag(seaTag, spNow ? spNow.x : 0, 0.9, spNow ? spNow.z : 0, !!(target && target.kind === 'sea'), !!spNow);
+  push(seaTag, spNow ? spNow.x : 0, 0.9, spNow ? spNow.z : 0, { hot: !!(target && target.kind === 'sea'), prio: LABEL_PRIO.sea, dist: 0, visible: !!spNow, shift: false });
+
+  // 우선순위 → 거리 순으로 배치 (겹치면 비켜 놓거나 숨김)
+  cands.sort((a, b) => (b.prio - a.prio) || (a.dist - b.dist));
+  const placed = [];
+  for (const c of cands) {
+    const el = c.el;
+    if (!c.visible) { hideTag(el); continue; }
+    const p = projectTo(c.x, c.y, c.z);
+    if (!p) { hideTag(el); continue; }
+    if (el.style.display !== 'flex') el.style.display = 'flex';
+    if (el.classList.contains('compact') !== c.compact) el.classList.toggle('compact', c.compact);
+    const key = el.textContent + (c.compact ? '|c' : '');
+    if (el._tkey !== key) { el._tkey = key; el._tw = el.offsetWidth || 70; el._th = el.offsetHeight || 20; }
+    const w = el._tw, h = el._th;
+    const tries = (c.shift && !c.hot) ? 2 : 0;
+    let finalY = p.y, rect = null;
+    for (let s = 0; s <= tries; s++) {
+      const ty = p.y - s * (h + 3);
+      const r = { l: p.x - w / 2, r: p.x + w / 2, t: ty - h, b: ty };
+      if (!rectHits(r, placed)) { rect = r; finalY = ty; break; }
+    }
+    if (!rect) {
+      if (c.hot) { rect = { l: p.x - w / 2, r: p.x + w / 2, t: p.y - h, b: p.y }; finalY = p.y; }
+      else { hideTag(el); continue; }
+    }
+    placed.push(rect);
+    el.style.transform = `translate(${p.x.toFixed(1)}px, ${finalY.toFixed(1)}px) translate(-50%, -100%)`;
+    if (c.hot !== el.classList.contains('hot')) el.classList.toggle('hot', c.hot);
+  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -3280,6 +3427,8 @@ function updateHud() {
       setText(dChip, 'debuff', `🤢 배탈 · ${remain}h`);
     }
   }
+  // V0.7.1: 첫 조작 뒤에도 오디오가 아직 잠겨 있으면(모바일 무음·잠금) 상단 음소거 버튼 옆 안내를 띄운다
+  updateSoundHint();
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -3299,8 +3448,23 @@ $('btn-mute').addEventListener('click', () => {
   state.muted = !state.muted;
   audio.setMuted(state.muted);
   $('btn-mute').innerHTML = icon(state.muted ? 'mute' : 'sound');
+  updateSoundHint();
   save();
 });
+
+// V0.7.1: 오디오 잠금 안내 — 첫 조작 후에도 AudioContext 가 running 이 아니고 음소거도 아니면
+// 음소거 버튼 옆에 '소리를 켜려면 탭' 안내를 띄우고, 탭하면 다시 이어서 켠다.
+let soundHintShown = false;
+const soundHintEl = $('sound-hint');
+if (soundHintEl) soundHintEl.addEventListener('click', () => { ensureAudio(); audio.resume(); });
+function updateSoundHint() {
+  if (!soundHintEl) return;
+  const need = !!(audio.ctx && audio.ctx.state !== 'running' && !state.muted && timeSec > 0.6 && !ctxLost);
+  if (need !== soundHintShown) {
+    soundHintShown = need;
+    soundHintEl.classList.toggle('hidden', !need);
+  }
+}
 $('modal-close').addEventListener('click', closeModal);
 $('modal-backdrop').addEventListener('click', e => { if (e.target === $('modal-backdrop') && modalOpen !== 'gameover') closeModal(); });
 $('btn-place-ok').addEventListener('click', () => { ensureAudio(); tryPlaceConfirm(); });
@@ -4093,7 +4257,7 @@ function frame() {
   } catch (err) {
     console.error(err);
   }
-  renderer.render(scene, camera);
+  if (!ctxLost) renderer.render(scene, camera);   // V0.7.1: 컨텍스트 손실 중에는 그리지 않고 복구를 기다린다
   if (!ready) {
     ready = true;
     setTimeout(() => {
@@ -4202,9 +4366,60 @@ function boot() {
         rmsHold: +audio.rmsHold.toFixed(5), peakHold: +audio.peakHold.toFixed(5),
         lastPlay: audio.lastPlay || null,
         playLog: { ...(audio.playLog || {}) },
+        // V0.7.1: iOS 오디오 세션·무음 오디오 언락·resume 호출 횟수
+        sessionType: audio.sessionType || (typeof navigator !== 'undefined' && navigator.audioSession ? navigator.audioSession.type : null),
+        sessionSetCount: audio.sessionSetCount || 0,
+        navSessionType: (typeof navigator !== 'undefined' && navigator.audioSession) ? navigator.audioSession.type : null,
+        resumeCalls: audio.resumeCalls || 0,
+        silentEl: !!audio._silentEl,
+        silentHtmlUnlocked: !!audio.silentHtmlUnlocked,
       };
     },
     resetAudioHold() { audio.resetLevelHold(); },
+    // V0.7.1: 검증용 — 오디오를 일시 정지시켜 '소리 안내' 표시·탭 재개를 시험한다
+    audioSuspend() { try { return audio.ctx ? audio.ctx.suspend().then(() => true).catch(() => false) : Promise.resolve(false); } catch (e) { return Promise.resolve(false); } },
+    get audioHint() {
+      const el = soundHintEl;
+      return { shown: soundHintShown, exists: !!el, hidden: el ? el.classList.contains('hidden') : null, visible: !!el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none', text: el ? el.textContent.trim() : '' };
+    },
+    // V0.7.1: 마지막 저장 결과 · 라벨 겹침 · 컨텍스트 손실 · 그래픽 점검 훅
+    get lastSave() { return { ok: lastSaveOkAt > 0, okAt: lastSaveOkAt, failCount: saveFailCount, savedAt: state.savedAt, toastSeen: [...document.querySelectorAll('.toast')].map(t => t.textContent) }; },
+    get ctxLostState() { return { lost: ctxLost, banner: !!$('ctxlost') && !$('ctxlost').classList.contains('hidden') }; },
+    get driftState() { return { runtime: drift ? { x: +drift.x.toFixed(2), z: +drift.z.toFixed(2), variant: drift.variant, active: drift.active } : null, saved: state.drift ? JSON.parse(JSON.stringify(state.drift)) : null, opened: state.driftOpened }; },
+    get labelsInfo() {
+      const out = [];
+      for (const el of document.querySelectorAll('#labels .tag')) {
+        if (el.style.display === 'none') continue;
+        const r = el.getBoundingClientRect();
+        out.push({ text: el.textContent.trim(), hot: el.classList.contains('hot'), compact: el.classList.contains('compact'), l: +r.left.toFixed(1), t: +r.top.toFixed(1), r: +r.right.toFixed(1), b: +r.bottom.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) });
+      }
+      let overlaps = 0; const pairs = [];
+      for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) {
+        const a = out[i], b = out[j];
+        if (a.l < b.r - 1 && a.r > b.l + 1 && a.t < b.b - 1 && a.b > b.t + 1) { overlaps++; pairs.push([a.text, b.text]); }
+      }
+      const total = document.querySelectorAll('#labels .tag').length;
+      return { total, shown: out.length, hidden: total - out.length, overlaps, pairs, labels: out };
+    },
+    get scenery() {
+      const cave = landmarks.cave, wreck = landmarks.wreck;
+      let caveRim = 0, caveTunnel = false, wreckMeshes = 0, wreckLen = 0, wreckHeight = 0;
+      if (cave && cave.group) {
+        cave.group.traverse(o => { if (o.isMesh) { if (o.userData.caveRim) caveRim++; if (o.userData.caveTunnel) caveTunnel = true; } });
+      }
+      if (wreck && wreck.group) {
+        const box = new THREE.Box3().setFromObject(wreck.group);
+        wreckLen = +(box.max.z - box.min.z).toFixed(2); wreckHeight = +(box.max.y - box.min.y).toFixed(2);
+        wreck.group.traverse(o => { if (o.isMesh) wreckMeshes++; });
+      }
+      const wf = world.waterfall;
+      return {
+        waterfall: wf ? { topY: wf.userData.topY, bottomY: wf.userData.bottomY, bottomZ: +wf.userData.bottomZ.toFixed(2), topZ: +wf.userData.topZ.toFixed(2), rotX: wf.userData.rotX, splashZ: +world.splash.position.z.toFixed(2), foamRings: world.foamRings ? world.foamRings.length : 0, mistN: world.mist.seeds.length } : null,
+        pond: { ...CFG.POND },
+        cave: { rimStones: caveRim, tunnel: caveTunnel, meshes: cave ? (() => { let n = 0; cave.group.traverse(o => { if (o.isMesh) n++; }); return n; })() : 0, warmLight: !!(cave && cave.group.userData.cave && cave.group.userData.cave.warmGlow) },
+        wreck: { meshes: wreckMeshes, length: wreckLen, height: wreckHeight },
+      };
+    },
     // ── V0.5 디버그/테스트 훅 (도구 모델·모션 · 채집/건설/환경 이펙트 · 도구별 작업 속도) ──
     get heroMotion() { return hero.getMotion(); },
     holdPose(style, p) { return hero.holdPose(style, p); },

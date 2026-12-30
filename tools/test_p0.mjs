@@ -98,7 +98,7 @@ async function runDesktop() {
   // ── 0) 버전 · schemaVersion ──
   R.version.app = await ev(page, () => __island.version);
   R.version.schema = await ev(page, () => __island.schemaVersion);
-  ok('version is 0.6.0 or later (V0.7 builds on V0.6)', ['0.6.0', '0.7.0'].includes(R.version.app), R.version.app);
+  ok('version is 0.6.0 or later (V0.7 builds on V0.6)', ['0.6.0', '0.7.0', '0.7.1'].includes(R.version.app), R.version.app);
   ok('schemaVersion is 3', R.version.schema === 3, R.version.schema);
   await ev(page, () => __island.save());
   R.version.savedSchema = await ev(page, () => JSON.parse(localStorage.getItem('survival_island_3d_save_v2')).schemaVersion);

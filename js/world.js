@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   terrainHeight, terrainSlope, islandRadius, POND, DOCK, onDock,
   smoothstep, lerp, clamp, QUALITY,
-} from './config.js';
+} from './config.js?v=0.7.1';
 
 // ─────────────────────────────────────────────────────────────
 //  하늘 · 바다 · 지형 · 조명 (낮/노을/밤)
@@ -307,11 +307,25 @@ export function createWorld(renderer, scene) {
   }
 
   // ── 폭포 + 절벽 바위 + 물보라 ──
+  // V0.7.1: 폭포가 공중에 뜬 띠처럼 보이지 않도록 상단은 절벽 꼭대기(z=-12.0, y=8.0)에 걸치고
+  // 하단은 경사져 연못 수면 아래(z=-10.25, y=1.15)까지 닿게 연장한다. 물보라·물안개도 낙하지점에 맞춘다.
   {
-    const fz = POND.z - POND.r + 0.45;
-    const top = 7.6, bottom = POND.waterY;
-    const hgt = top - bottom;
-    const g = new THREE.PlaneGeometry(2.9, hgt, 1, 1);
+    const bottomY = POND.waterY - 0.35, topY = 8.0;
+    const bottomZ = POND.z - POND.r + 1.35, topZ = POND.z - POND.r - 0.6;
+    const dy = topY - bottomY, dz = topZ - bottomZ;
+    const len = Math.hypot(dy, dz);
+    // 상단이 -z(절벽 안쪽)로 기울도록 X축 회전
+    const rotX = Math.atan2(dz, dy);
+    const g = new THREE.PlaneGeometry(2.9, len, 2, 8);
+    {
+      // V0.7.1: 아래로 내려올수록 물줄기가 퍼지도록 하단을 약간 넓힌다
+      const pos = g.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const v = pos.getY(i) / len + 0.5;   // 0 하단 ~ 1 상단
+        pos.setX(i, pos.getX(i) * (1 + (1 - v) * 0.2));
+      }
+      pos.needsUpdate = true;
+    }
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.DoubleSide,
       uniforms: { uTime: { value: 0 }, uC1: { value: new THREE.Color(0x9fe9ff) }, uC2: { value: new THREE.Color(0xffffff) } },
@@ -325,13 +339,16 @@ export function createWorld(renderer, scene) {
           float streak = smoothstep(0.22, 0.85, s1 * 0.62 + s2 * 0.38);
           vec3 col = mix(uC1, uC2, streak);
           float edge = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-          float fade = smoothstep(0.0, 0.1, vUv.y);
-          gl_FragColor = vec4(col, (0.68 + 0.32 * streak) * edge * fade);
+          float fadeBot = smoothstep(0.0, 0.08, vUv.y);
+          float fadeTop = smoothstep(1.0, 0.97, vUv.y) * 0.25 + 0.75;
+          gl_FragColor = vec4(col, (0.68 + 0.32 * streak) * edge * fadeBot * fadeTop);
           #include <colorspace_fragment>
         }`,
     });
     const fall = new THREE.Mesh(g, m);
-    fall.position.set(POND.x, bottom + hgt / 2, fz);
+    fall.position.set(POND.x, (bottomY + topY) / 2, (bottomZ + topZ) / 2);
+    fall.rotation.x = rotX;
+    fall.userData = { halfH: len / 2, topY, bottomY, topZ, bottomZ, rotX, width: 2.9 };
     scene.add(fall);
     W.waterfallMat = m;
     W.waterfall = fall;
@@ -358,20 +375,34 @@ export function createWorld(renderer, scene) {
     }
     scene.add(W.cliffGroup);
 
-    // 폭포 아래 물보라 (하얀 타원 + 미스트 파티클)
-    const splashMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, depthWrite: false });
+    // 폭포 아래 물보라 (하얀 타원 + 물거품 링 + 미스트 파티클) — V0.7.1: 낙하지점(연못 수면)에 맞춤
+    const fz = bottomZ + 0.35;
+    const splashMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthWrite: false });
     const splash = new THREE.Mesh(new THREE.SphereGeometry(1.3, 16, 8), splashMat);
-    splash.scale.set(1.15, 0.22, 0.55);
-    splash.position.set(POND.x, POND.waterY + 0.08, fz + 0.45);
+    splash.scale.set(1.35, 0.24, 0.78);
+    splash.position.set(POND.x, POND.waterY + 0.07, fz);
     scene.add(splash);
     W.splash = splash;
 
-    const mistN = 46;
+    // 수면에 퍼지는 물거품 링 2겹
+    W.foamRings = [];
+    const foamGeo = new THREE.RingGeometry(0.62, 1.0, 26);
+    foamGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 2; i++) {
+      const fm = new THREE.MeshBasicMaterial({ color: 0xf2fdff, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+      const ring = new THREE.Mesh(foamGeo, fm);
+      ring.position.set(POND.x, POND.waterY + 0.045, fz + 0.15);
+      ring.userData.phase = i * 0.5;
+      scene.add(ring);
+      W.foamRings.push(ring);
+    }
+
+    const mistN = 72;
     const mp = new Float32Array(mistN * 3);
     const seeds = [];
     for (let i = 0; i < mistN; i++) {
-      seeds.push({ x: (Math.random() - 0.5) * 2.4, z: Math.random() * 1.0, p: Math.random() });
-      mp[i * 3] = POND.x; mp[i * 3 + 1] = POND.waterY + 0.3; mp[i * 3 + 2] = fz + 0.5;
+      seeds.push({ x: (Math.random() - 0.5) * 2.8, z: Math.random() * 1.5, p: Math.random() });
+      mp[i * 3] = POND.x; mp[i * 3 + 1] = POND.waterY + 0.3; mp[i * 3 + 2] = fz + 0.15;
     }
     // 부드러운 원형 파티클 텍스처
     const mc = document.createElement('canvas'); mc.width = mc.height = 64;
@@ -382,7 +413,7 @@ export function createWorld(renderer, scene) {
     const mtex = new THREE.CanvasTexture(mc);
     const mg = new THREE.BufferGeometry();
     mg.setAttribute('position', new THREE.BufferAttribute(mp, 3));
-    const mm = new THREE.PointsMaterial({ color: 0xe8fbff, size: 0.85, map: mtex, transparent: true, opacity: 0.42, depthWrite: false, alphaTest: 0.02 });
+    const mm = new THREE.PointsMaterial({ color: 0xe8fbff, size: 1.0, map: mtex, transparent: true, opacity: 0.5, depthWrite: false, alphaTest: 0.02 });
     const mist = new THREE.Points(mg, mm);
     scene.add(mist);
     W.mist = { mesh: mist, seeds, fz };
@@ -748,15 +779,20 @@ export function createWorld(renderer, scene) {
       ring.scale.setScalar(0.6 + t * 2.4);
       ring.material.opacity = (1 - t) * 0.34;
     }
-    // 물보라
-    W.splash.scale.set(1.1 + Math.sin(timeSec * 5.2) * 0.08, 0.22 + Math.sin(timeSec * 7.1) * 0.05, 0.55);
+    // 물보라 · 물거품 링
+    W.splash.scale.set(1.35 + Math.sin(timeSec * 5.2) * 0.1, 0.24 + Math.sin(timeSec * 7.1) * 0.05, 0.78);
+    for (const ring of W.foamRings) {
+      const t = (timeSec * 0.55 + ring.userData.phase) % 1;
+      ring.scale.setScalar(0.75 + t * 1.25);
+      ring.material.opacity = (1 - t) * 0.55;
+    }
     {
       const arr = W.mist.mesh.geometry.attributes.position.array;
       W.mist.seeds.forEach((s, i) => {
         const t = (timeSec * (0.28 + (i % 5) * 0.03) + s.p) % 1;
         arr[i * 3] = POND.x + s.x * (1 + t * 0.8);
-        arr[i * 3 + 1] = POND.waterY + 0.15 + t * 2.2;
-        arr[i * 3 + 2] = W.mist.fz + 0.5 + s.z + t * 1.2;
+        arr[i * 3 + 1] = POND.waterY + 0.1 + t * 2.4;
+        arr[i * 3 + 2] = W.mist.fz + 0.15 + s.z + t * 0.9;
       });
       W.mist.mesh.geometry.attributes.position.needsUpdate = true;
     }

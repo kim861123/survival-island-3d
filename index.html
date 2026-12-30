@@ -146,6 +146,7 @@
       <button id="btn-mute" class="round-mini wood" aria-label="소리 켜기/끄기"><svg class="ic"><use href="#i-sound"></use></svg></button>
       <button id="btn-menu" class="round-mini wood" aria-label="설정"><svg class="ic"><use href="#i-gear"></use></svg></button>
     </div>
+    <button id="sound-hint" class="hidden" aria-label="소리를 켜려면 탭">🔇 소리를 켜려면 탭</button>
   </div>
 
   <!-- 좌측: 현재 목표 -->
@@ -201,9 +202,10 @@
 
   <input id="import-file" type="file" accept="application/json,.json" class="hidden" aria-hidden="true">
   <div id="fader"></div>
+  <div id="ctxlost" class="hidden" role="status" aria-live="polite">📡 그래픽 장치와 연결이 잠시 끊겼어요 — 자동으로 복구하고 있어요…</div>
   <div id="loading"><div class="load-box"><div class="load-title">무인도에서 살아남기</div><div class="load-sub">SURVIVAL ISLAND : THE LAST CASTAWAY</div><div class="load-bar"><i></i></div><div class="load-msg">섬에 불시착하는 중…</div></div></div>
 </div>
 
-<script type="module" src="./js/game.js"></script>
+<script type="module" src="./js/game.js?v=0.7.1"></script>
 </body>
 </html>

@@ -355,6 +355,36 @@ body.touch-ui #joystick { display: block; }
 @keyframes loadSlide { from { margin-left: 0; width: 30%; } to { margin-left: 70%; width: 30%; } }
 .load-msg { font-size: 13px; color: #ffe6b8; }
 
+/* ── V0.7.1: WebGL 오류 화면 · 그래픽 컨텍스트 복구 안내 · 소리 안내 · 간략 라벨 ── */
+#glerr { position: absolute; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; overflow-y: auto;
+  background: radial-gradient(circle at 50% 35%, rgba(24,66,88,.98), rgba(6,20,30,.99) 80%); }
+.glerr-box { max-width: 470px; width: 100%; text-align: center; padding: 20px 18px 16px; border-radius: 18px;
+  background: linear-gradient(180deg, #5e3a1a 0%, #40240f 60%, #2e1809 100%); border: 2px solid #c8914d;
+  box-shadow: 0 10px 30px rgba(0,0,0,.55), inset 0 2px 0 rgba(255,225,170,.3); color: #fff4dc; }
+.glerr-ic { font-size: 40px; line-height: 1; margin-bottom: 4px; }
+.glerr-box h2 { margin: 2px 0 8px; font-family: 'Do Hyeon', 'Jua', sans-serif; font-weight: 400; font-size: 23px; color: #ffd66e; letter-spacing: .5px; }
+.glerr-msg { margin: 0 0 10px; font-size: 14px; line-height: 1.5; color: #ffe9c8; }
+.glerr-tips { text-align: left; margin: 0 auto 14px; padding: 9px 12px 9px 26px; max-width: 410px; border-radius: 12px; background: rgba(0,0,0,.28); font-size: 12.5px; line-height: 1.65; color: #f3dfbd; }
+.glerr-tips li { margin: 2px 0; }
+.glerr-retry { font-size: 17px; padding: 10px 26px; }
+.glerr-code { margin-top: 10px; font-size: 10.5px; color: #cdb28a; opacity: .8; word-break: break-all; }
+
+#ctxlost { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 65; padding: 8px 16px; border-radius: 999px; background: rgba(40,22,8,.94); border: 1.5px solid #ffb35a; color: #ffe2b8; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.5); white-space: nowrap; }
+
+#sound-hint { padding: 5px 11px; border-radius: 999px; font-size: 12px; color: #3a2108; background: linear-gradient(180deg, #ffd66e, #f0a63a); border: 1.5px solid #fff3c8; box-shadow: 0 2px 8px rgba(0,0,0,.4); animation: soundHintPulse 1s infinite alternate; white-space: nowrap; }
+@keyframes soundHintPulse { from { box-shadow: 0 0 0 rgba(255,210,110,0), 0 2px 8px rgba(0,0,0,.4); } to { box-shadow: 0 0 12px 3px rgba(255,210,110,.9), 0 2px 8px rgba(0,0,0,.4); } }
+
+.tag.compact { padding: 2px 5px; border-radius: 50%; gap: 0; }
+.tag.compact > span { display: none; }
+@media (max-width: 560px) {
+  .glerr-box { padding: 16px 14px 14px; }
+  .glerr-box h2 { font-size: 19px; }
+  .glerr-msg { font-size: 13px; }
+  .glerr-tips { font-size: 12px; }
+  #sound-hint { font-size: 10.5px; padding: 4px 8px; }
+  #ctxlost { font-size: 11.5px; top: 46px; padding: 6px 12px; }
+}
+
 /* ── V0.3: 위협 알림 · 성장 단계 · 엔딩 ── */
 #threat-chip {
   display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px 0 7px; border-radius: 999px;

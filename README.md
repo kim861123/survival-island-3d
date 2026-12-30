@@ -1,10 +1,24 @@
-# 🏝️ 무인도에서 살아남기 — SURVIVAL ISLAND : THE LAST CASTAWAY (V0.7)
+# 🏝️ 무인도에서 살아남기 — SURVIVAL ISLAND : THE LAST CASTAWAY (V0.7.1)
 
 Three.js 기반 **풀 3D 쿼터뷰 생존·건설 웹게임**입니다.
 아무것도 없는 무인도에 표류한 주인공이 되어 자원을 모으고, 도구를 만들고, 모닥불·쉼터·작업대·빗물 수집기·텃밭·봉화대를 지어 나가며, **행동과 선택으로 세 가지 엔딩(탈출 · 구조 · 낙원)** 중 하나를 향해 나아갑니다.
 
 - 라이브: https://island.sokkup-nori.kr/ (저장소: https://github.com/kim861123/survival-island-3d)
 - 의존성 없음: Three.js r160을 `vendor/`에 로컬 번들(CDN 불필요), 모든 그래픽은 절차적 3D 메시 + 셰이더로 생성
+
+## V0.7.1 — P0 버그 3종 · 모바일(iPhone) 소리 · 그래픽/UI 결함 수정
+
+1. **WebGL 실행 실패 빈화면 멈춤 방지 (`js/game.js`)** — `new THREE.WebGLRenderer()`를 `try/catch`로 감싸고, 실패하면 로딩 화면을 닫고 원인(하드웨어 가속 꺼짐·WebGL 미지원·성능 부족) + 해결 팁 + **다시 시도** 버튼이 있는 오류 화면을 띄웁니다. 다시 시도는 페이지를 깨끗하게 다시 불러오므로 씬·리스너가 중복되지 않습니다. `webglcontextlost`/`webglcontextrestored`도 방어합니다(안내 배너 + 자동 복구).
+2. **표류물 중복 획득 방지** — `openDrift()`가 `state.drift.active = 0`·`openedDay`를 같은 날짜에 저장하고, 초기 로드에서 `day === state.day && !active`면 새 표류물을 만들지 않습니다. 아직 안 연 오늘 표류물은 위치·종류를 유지하며, 다음 날 아침(`day` 변경)에만 새 표류물 1개가 생성됩니다.
+3. **저장 실패에도 성공 안내 방지** — `save()`가 성공 `true` / 실패 `false`를 반환합니다. 성공했을 때만 마지막 저장 시각을 갱신하고 `저장했어요 💾` 토스트를 띄우며, 실패 시 기존 저장본을 보존하고 공간 부족·비공개 모드 + JSON 내보내기 백업 안내를 띄웁니다.
+4. **모바일(iPhone Safari/Chrome) 소리** — `navigator.audioSession.type = 'playback'`을 `init()`·`resume()`에서 설정해 iOS 17+ 무음 스위치 상태에서도 소리가 나게 했습니다. 구형 WebKit 대비 무음 WAV `<audio playsinline>`(data URI) 언락 폴백을 추가했습니다. 첫 조작 후에도 오디오가 잠겨 있으면 상단 음소거 버튼 옆에 **「🔇 소리를 켜려면 탭」** 안내를 띄우고 탭 한 번으로 이어서 켭니다.
+5. **그래픽/UI 결함 수정 (`js/world.js` · `js/props.js` · `js/game.js`)**
+   - **폭포**: 절벽 꼭대기에서 연못 수면까지 경사져 내려오게 연장(하단 수몰)하고 물보라·물거품 링 2겹·물안개를 낚하지점에 맞췄습니다.
+   - **동굴**: 평면 블랙홀 대신 안쪽으로 이어지는 어두운 터널(안쪽으로 어두워지는 그라데이션) + 입구 테두리 암석 11개 + 안쪽 암석 실루엣·수정 + 따뜻한 횃불 반사광·글로우.
+   - **난파선**: 길이 7.4m·높이 2.35m급으로 키운 선체(늘재 8개·현판 4줄·부서진 판자·갑판 구멍·선미 선루와 난간·조타륜·기운 돛대·찢어진 돛 2장·밧줄·통·상자)로 한눈에 난파선으로 읽힙니다.
+   - **라벨 겹침 정리**: 우선순위(현재 대상 > 멧돼지·표류물 > 랜드마크 > 건물 > 연못 > 지원)로 배치하고, 겹치면 건물·랜드마크는 위로 한 줄 비켜 놓고 지원·연못 라벨은 숨깁니다. 먼 지원(12.5m 초과)은 아이콘만 간략 표시합니다.
+   - `VERSION 0.7.1` · 모듈 캐시 버스팅 `?v=0.7.1` · 신규 `tests/test_v071.mjs`(→ `tools/test_v071.mjs` 실행기) · 기존 `test_v03`~`test_v07`·`test_p0` 회귀 통과.
+   - 새 디버그 훅: `lastSave`, `audioHint`, `audioSuspend()`, `driftState`, `labelsInfo`, `ctxLostState`, `scenery`, `audio.sessionType/resumeCalls/silentEl`.
 
 ## V0.7에서 새로 들어온 것 (건설 재미 + 탐험 확장 + PC 마우스·키보드 조작)
 
@@ -25,7 +39,7 @@ Three.js 기반 **풀 3D 쿼터뷰 생존·건설 웹게임**입니다.
    - **호버 커서**: 상호작용 대상 위에서 `pointer`. 데스크톱에서는 좌측 하단 **가상 조이스틱 숨김**(터치 입력이 감지되면 자동 표시).
    - 조작 안내: `WASD/화살표 · 좌클릭 이동/채집 · 우클릭 드래그(Q/E) 회전 · 휠 줌 · Space 행동 · 1~8 핫바 · 배치 중 R 회전`
 5. **효과음·검증**: `rotate`·`upgrade`·`demolish`·`cave`·`bat`·`wreck`·`treasure` 효과음 추가, 신규 `tools/test_v07.mjs` + 기존 `test_v03`·`test_v04`·`test_v041`·`test_v05`·`test_p0` 회귀 통과(로컬·라이브).
-   - 새 디버그 훅: `version(0.7.0)`, `buildingsFull`, `landmarks`, `exploreState`, `moveOrder`, `hover`, `joystickVisible`, `touchUi`, `mouseButtons`, `rotateBtnVisible`, `manageBtnVisible`, `pickScreen`, `clickAt`, `upgradeAt/demolishAt/openBuildingManage`, `placing.rot/rotSteps/rotOffset`, `audio.playLog`.
+   - 새 디버그 훅: `version(0.7.1)`, `buildingsFull`, `landmarks`, `exploreState`, `moveOrder`, `hover`, `joystickVisible`, `touchUi`, `mouseButtons`, `rotateBtnVisible`, `manageBtnVisible`, `pickScreen`, `clickAt`, `upgradeAt/demolishAt/openBuildingManage`, `placing.rot/rotSteps/rotOffset`, `audio.playLog`.
 
 ## V0.6에서 새로 들어온 것 (P0 생존·안정화 + 사용자 실플레이 제보 5건)
 

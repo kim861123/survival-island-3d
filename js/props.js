@@ -1172,6 +1172,7 @@ export function makeCave() {
   const g = new THREE.Group();
   const rock = mat('caveRock', { color: 0x7d776d, roughness: 0.96, flatShading: true });
   const rockDark = mat('caveRockDark', { color: 0x5d584f, roughness: 0.97, flatShading: true });
+  const rockWarm = mat('caveRockWarm', { color: 0x8a7b68, roughness: 0.95, flatShading: true });
   // 좌우 거대 바위 기둥 + 윗돌(린텔) = 아치 입구
   const pillarL = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), rock);
   pillarL.scale.set(1.35, 2.2, 1.3); pillarL.position.set(-1.55, 1.9, 0); pillarL.rotation.set(0.2, 0.4, 0.12);
@@ -1191,27 +1192,94 @@ export function makeCave() {
     s.scale.set(sx, sy, sz); s.position.set(x, y, z); s.rotation.y = ry;
     g.add(s);
   }
-  // 어두운 동굴 입구 (안쪽으로 꺼진 원 + 깊이감)
-  const mouth = new THREE.Mesh(new THREE.CircleGeometry(1.32, 20), new THREE.MeshBasicMaterial({ color: 0x07080b }));
-  mouth.position.set(0, 1.72, 0.95);
-  g.add(mouth);
-  const inner = new THREE.Mesh(new THREE.CircleGeometry(0.92, 16), new THREE.MeshBasicMaterial({ color: 0x010102 }));
-  inner.position.set(0, 1.55, 0.96);
-  g.add(inner);
+
+  // ── V0.7.1: 평면 블랙홀 대신 안쪽으로 이어지는 어두운 터널 ──
+  // 입구(짙은 회청색) → 안쪽(거의 검정) 으로 어두워지고, 안쪽 암석 실루엣이 깊이감을 만든다.
+  const MR = 1.28, TL = 2.7;
+  const my = 1.74, mzFront = 1.56;
+  const tGeo = new THREE.CylinderGeometry(MR * 0.9, MR, TL, 24, 8, true);
+  {
+    const pos = tGeo.attributes.position;
+    const col = new Float32Array(pos.count * 3);
+    const cF = new THREE.Color(0x39404e), cM = new THREE.Color(0x171a22), cB = new THREE.Color(0x030405);
+    const tmp = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const v = pos.getY(i) / TL + 0.5;   // 0 안쪽 ~ 1 입구
+      if (v > 0.5) tmp.copy(cM).lerp(cF, (v - 0.5) * 2); else tmp.copy(cB).lerp(cM, v * 2);
+      col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
+    }
+    tGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+  const tunnel = new THREE.Mesh(tGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide }));
+  tunnel.rotation.x = Math.PI / 2;      // 원통 축을 z축(입구 → 안쪽)으로
+  tunnel.position.set(0, my, mzFront - TL / 2);
+  tunnel.userData.caveTunnel = true;
+  g.add(tunnel);
+  // 터널 끝 막음(완전한 어둠)
+  const backCap = new THREE.Mesh(new THREE.CircleGeometry(MR * 1.05, 20), new THREE.MeshBasicMaterial({ color: 0x030405 }));
+  backCap.position.set(0, my, mzFront - TL + 0.03);
+  g.add(backCap);
+  // 동굴 안 바닥 흙
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(MR * 0.95, 20), new THREE.MeshStandardMaterial({ color: 0x2c241b, roughness: 1 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, 0.54, mzFront - TL / 2 + 0.15); floor.scale.set(0.95, 1.1, 1);
+  g.add(floor);
+  // 안쪽 암석 실루엣 (터널 안에서 어렴풋이 보이는 바위·기둥)
+  const inRockA = new THREE.MeshBasicMaterial({ color: 0x14171e });
+  const inRockB = new THREE.MeshBasicMaterial({ color: 0x1f242e });
+  for (const [x, y, z, sx, sy, m] of [[-0.72, 0.76, -0.32, 0.34, 0.44, inRockB], [0.68, 0.74, -0.58, 0.32, 0.4, inRockA], [0.08, 0.92, -0.98, 0.46, 0.52, inRockA], [-0.4, 1.62, -0.92, 0.3, 0.4, inRockB], [0.54, 1.58, -1.0, 0.26, 0.36, inRockB]]) {
+    const r = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), m);
+    r.scale.set(sx, sy, sx * 0.8); r.position.set(x, y, z); r.rotation.set(0.3, x * 2, 0.2);
+    r.userData.caveInner = true;
+    g.add(r);
+  }
+  // 입구 테두리 암석 (블랙홀 대신 바위로 둘러싸인 아치처럼 보이게)
+  const rr = rnd(31);
+  const rimN = 12;
+  for (let i = 0; i < rimN; i++) {
+    const a = (i / rimN) * Math.PI * 2 + 0.26;
+    const rad = 1.46 + rr() * 0.2;
+    const py = my + Math.sin(a) * rad * 0.98;
+    if (py < 0.32) continue;
+    const s = 0.3 + rr() * 0.22;
+    const st = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), i % 3 === 0 ? rockWarm : (i % 3 === 1 ? rock : rockDark));
+    st.scale.set(s * (1 + rr() * 0.45), s, s * 0.95);
+    st.position.set(Math.cos(a) * rad, py, 1.12 + (rr() - 0.5) * 0.26);
+    st.rotation.set(rr() * 2, rr() * 3, rr() * 2);
+    st.userData.caveRim = true;
+    g.add(st);
+  }
   // 종유석 (입구 위에서 뾰족하게)
   for (let i = 0; i < 5; i++) {
     const x = -1.0 + i * 0.5;
     const len = 0.45 + (i % 2) * 0.22;
     const st = new THREE.Mesh(new THREE.ConeGeometry(0.12, len, 5), rockDark);
-    st.position.set(x, 3.1 - len * 0.35, 0.95);
+    st.position.set(x, 3.02 - len * 0.35, 1.2);
     st.rotation.x = Math.PI;
     g.add(st);
   }
-  // 광석 · 수정 (반짝이는 가산 광물)
+  // V0.7.1: 입구 안쪽 따뜻한 반사광 (작은 불씨 더미 + 주황 글로우)
+  const emberMat = new THREE.MeshStandardMaterial({ color: 0xffb060, emissive: 0xff7a20, emissiveIntensity: 1.6, roughness: 0.6, flatShading: true });
+  for (const [x, y, z, s] of [[-0.58, 0.66, 0.55, 0.13], [-0.42, 0.62, 0.66, 0.095], [-0.66, 0.63, 0.72, 0.08]]) {
+    const e = new THREE.Mesh(new THREE.OctahedronGeometry(s, 0), emberMat);
+    e.position.set(x, y, z); e.rotation.set(0.4, x * 3, 0.3);
+    g.add(e);
+  }
+  const warmGlow = new THREE.PointLight(0xff9a4a, 3.2, 6.5, 1.8);
+  warmGlow.position.set(0.08, 1.05, 1.1);
+  g.add(warmGlow);
+  const warmSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: softDotTexture(), color: 0xffa64d, transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending }));
+  warmSprite.position.set(-0.25, 0.86, 0.6);
+  warmSprite.scale.set(1.8, 1.35, 1);
+  g.add(warmSprite);
+  // 광석 · 수정 (반짝이는 가산 광물) + 안쪽의 은은한 수정
   const crystals = [];
   const oreMat = new THREE.MeshStandardMaterial({ color: 0x8fe6ff, emissive: 0x2fb8e8, emissiveIntensity: 0.9, roughness: 0.3, flatShading: true });
   const goldMat = new THREE.MeshStandardMaterial({ color: 0xffd24a, emissive: 0xc88a10, emissiveIntensity: 0.8, roughness: 0.35, flatShading: true });
-  const cdefs = [[-1.25, 0.42, 1.12, 0.3, oreMat], [1.2, 0.5, 1.08, 0.34, oreMat], [0.72, 0.32, 1.18, 0.22, goldMat], [-0.62, 0.3, 1.16, 0.2, goldMat], [-1.75, 1.45, 0.9, 0.24, oreMat], [1.62, 1.2, 0.86, 0.22, goldMat], [0.06, 2.72, 0.98, 0.18, oreMat]];
+  const innerOreMat = new THREE.MeshStandardMaterial({ color: 0x6fc6e8, emissive: 0x1f88b8, emissiveIntensity: 0.7, roughness: 0.35, flatShading: true });
+  const innerGoldMat = new THREE.MeshStandardMaterial({ color: 0xe8b040, emissive: 0xa86a10, emissiveIntensity: 0.65, roughness: 0.4, flatShading: true });
+  const cdefs = [[-1.25, 0.42, 1.3, 0.3, oreMat], [1.2, 0.5, 1.26, 0.34, oreMat], [0.72, 0.32, 1.36, 0.22, goldMat], [-0.62, 0.3, 1.34, 0.2, goldMat], [-1.75, 1.45, 1.0, 0.24, oreMat], [1.62, 1.2, 0.96, 0.22, goldMat], [0.06, 2.72, 1.16, 0.18, oreMat],
+    [0.28, 0.86, -0.18, 0.14, innerOreMat], [-0.34, 1.38, -0.42, 0.11, innerGoldMat]];
   for (const [x, y, z, s, m] of cdefs) {
     const c = new THREE.Mesh(new THREE.OctahedronGeometry(s, 0), m);
     c.position.set(x, y, z);
@@ -1220,16 +1288,21 @@ export function makeCave() {
     g.add(c);
     crystals.push(c);
   }
-  // 동굴 안쪽 은은한 빛
-  const glow = new THREE.PointLight(0x5fd4ff, 8, 7, 1.8);
-  glow.position.set(0, 1.7, 1.5);
+  // 동굴 앞쪽 은은한 푸른 빛
+  const glow = new THREE.PointLight(0x5fd4ff, 4.5, 7, 1.8);
+  glow.position.set(0.4, 2.0, 1.9);
   g.add(glow);
   shadow(g, true, true);
+  for (const o of [tunnel, backCap, floor, warmSprite]) o.castShadow = false;
+  g.traverse(o => { if (o.userData && (o.userData.caveInner || o.userData.caveRim === undefined && o.material && o.material.isMeshBasicMaterial)) o.castShadow = false; });
   crystals.forEach(c => { c.castShadow = false; });
-  g.userData.cave = { crystals, glow, mouth };
+  g.userData.cave = { crystals, glow, mouth: tunnel, tunnel, warmGlow, warmSprite };
   g.userData.update = (dt, t, night) => {
     const k = 0.75 + 0.3 * Math.sin(t * 2.2) + (night ? 0.5 : 0);
-    glow.intensity = 5 + 5 * k;
+    glow.intensity = 3.2 + 3.2 * k;
+    const fk = 0.86 + 0.14 * Math.sin(t * 7.3) * Math.sin(t * 3.1 + 1.2);
+    warmGlow.intensity = (night ? 5.6 : 3.2) * fk;
+    warmSprite.material.opacity = (night ? 0.5 : 0.32) * fk;
     crystals.forEach((c, i) => { c.rotation.y += dt * (0.3 + i * 0.03); });
   };
   return g;
@@ -1238,86 +1311,233 @@ export function makeCave() {
 export function makeShipwreck() {
   const g = new THREE.Group();
   const hull = new THREE.Group();
-  hull.rotation.set(0.06, 0, 0.3);   // 모래에 기운 선체
-  hull.position.y = 0.25;
+  hull.rotation.set(0.05, 0, 0.17);    // 모래에 기운 선체
+  hull.position.y = 0.14;
   g.add(hull);
-  const plank = mat('wreckPlank', { color: 0x6e5a3c, roughness: 0.98 });
-  const plankDark = mat('wreckPlankDark', { color: 0x4c3d27, roughness: 1 });
+  const plank = mat('wreckPlank', { color: 0x7a6242, roughness: 0.95 });
+  const plankDark = mat('wreckPlankDark', { color: 0x4f3e28, roughness: 1 });
+  const plankLight = mat('wreckPlankLight', { color: 0x9a7c52, roughness: 0.92 });
   const moss = mat('wreckMoss', { color: 0x4f7a44, roughness: 1 });
+  const sailMat = new THREE.MeshStandardMaterial({ color: 0xe9ddc2, roughness: 0.96, side: THREE.DoubleSide });
+  const sailMat2 = new THREE.MeshStandardMaterial({ color: 0xcbb994, roughness: 0.97, side: THREE.DoubleSide });
+  const ropeMat = MATS.rope();
+  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  const ZAXIS = new THREE.Vector3(0, 0, 1);
+  // 두 점 사이를 잇는 대나무·판자 기둥 (공유 박스 지오메트리를 길이·각도만 바꿔 쓴다)
+  function beam(p0, p1, th, bh, wmat) {
+    const a = new THREE.Vector3(p0[0], p0[1], p0[2]);
+    const b = new THREE.Vector3(p1[0], p1[1], p1[2]);
+    const dir = b.clone().sub(a); const len = dir.length();
+    const m = new THREE.Mesh(boxGeo, wmat);
+    m.position.copy(a).add(b).multiplyScalar(0.5);
+    m.scale.set(th, bh, len);
+    m.quaternion.setFromUnitVectors(ZAXIS, dir.normalize());
+    return m;
+  }
+
+  // ── 선체: 길이 7.4m · 폭 2.84m · 높이 2.35m (선수 -z / 선미 +z) ──
+  const LEN = 7.4, HL = LEN / 2;
+  const W = 1.42, H = 2.35, BASE = 0.3;
+  const widthAt = z => W * Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, Math.abs(z) / HL), 2.4)), 0.55);
+  const hullPt = (side, z, a) => {
+    const w = Math.max(0.1, widthAt(z));
+    return [side * w * Math.cos(a), BASE + w * Math.sin(a) * (H / W), z];
+  };
   // 용골
-  const keel = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 4.3), plankDark);
-  keel.position.set(0, 0.2, 0);
+  const keel = new THREE.Mesh(boxGeo, plankDark);
+  keel.scale.set(0.34, 0.34, LEN - 0.5); keel.position.set(0, BASE - 0.02, 0);
   hull.add(keel);
-  // 늑재(갈비) — 반원 아치 5개
-  for (let i = 0; i < 5; i++) {
-    const rib = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.1, 6, 12, Math.PI), i % 2 ? plank : plankDark);
-    rib.position.set(0, 0.3, -1.68 + i * 0.84);
-    rib.scale.set(1.0, 0.82, 1.0);
+  // 늑재(갈비) — 선수·선미로 갈수록 좁아지는 반원 아치 8개
+  for (let i = 0; i < 8; i++) {
+    const z = -3.05 + i * (6.1 / 7);
+    const w = Math.max(0.24, widthAt(z));
+    const rib = new THREE.Mesh(new THREE.TorusGeometry(1, 0.05, 5, 12, Math.PI), i % 2 ? plank : plankDark);
+    rib.position.set(0, BASE, z);
+    rib.scale.set(w, H, 1);
     hull.add(rib);
   }
-  // 한쪽 현판 (온전한 쪽) — 긴 판자 3겹
-  for (let i = 0; i < 3; i++) {
-    const side = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 4.0), i % 2 ? plank : plankDark);
-    side.position.set(1.12 - i * 0.08, 0.62 + i * 0.42, 0);
-    side.rotation.z = -0.32 - i * 0.14;
-    hull.add(side);
+  // 현판(외판) — 우현은 온전히 4줄, 반대쪽은 선미 쪽 아래 2줄만 남고 위는 부서져 있다
+  const strakeRows = [0.24, 0.58, 0.92, 1.24];
+  const stations = [-3.05, -1.9, -0.75, 0.4, 1.55, 2.7];
+  for (let r = 0; r < strakeRows.length; r++) {
+    const a = strakeRows[r];
+    for (let i = 0; i < stations.length - 1; i++) {
+      const wmat = (r + i) % 3 === 0 ? plankLight : (r % 2 ? plank : plankDark);
+      hull.add(beam(hullPt(1, stations[i], a), hullPt(1, stations[i + 1], a), 0.07, 0.36, wmat));
+    }
   }
-  // 반대쪽 현판 — 부러진 두 토막
-  const brokenA = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.62, 2.1), plank);
-  brokenA.position.set(-1.12, 0.72, -1.05); brokenA.rotation.set(0.12, 0, 0.5);
-  hull.add(brokenA);
-  const brokenB = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 1.3), plankDark);
-  brokenB.position.set(-1.02, 0.44, 1.2); brokenB.rotation.set(-0.2, 0.3, 0.85);
-  hull.add(brokenB);
-  // 갑판 판자 조각
-  for (const [x, y, z, ry] of [[0.4, 0.92, 0.5, 0.1], [-0.3, 0.9, -0.7, -0.15], [0.15, 0.86, 1.35, 0.25]]) {
-    const d = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.09, 0.34), plank);
-    d.position.set(x, y, z); d.rotation.y = ry; d.rotation.z = 0.08;
+  for (let r = 0; r < strakeRows.length; r++) {
+    const a = strakeRows[r];
+    const from = r < 2 ? 1 : 2;
+    for (let i = from; i < stations.length - 1; i++) {
+      if (r === 3 && i === 1) continue;   // 잃어버린 판자 한 장(부서진 틈)
+      hull.add(beam(hullPt(-1, stations[i], a), hullPt(-1, stations[i + 1], a), 0.07, 0.36, (r + i) % 2 ? plank : plankDark));
+    }
+  }
+  // 부서진 판자 토막이 바깥으로 튀어나온 모습
+  for (const [x, y, z, rz, ry, len] of [[-1.45, 0.95, -1.05, 0.75, 0.35, 1.5], [-1.3, 0.6, -0.25, 1.05, -0.2, 1.15], [1.5, 0.8, -2.35, 0.5, 0.4, 1.0]]) {
+    const st = new THREE.Mesh(boxGeo, plank);
+    st.scale.set(0.07, 0.34, len); st.position.set(x, y, z); st.rotation.set(ry, 0.2, rz);
+    hull.add(st);
+  }
+  // 선수 뱃머리 기둥 + 뱃머리에서 뻗은 활대(보우스프릿)
+  hull.add(beam([0, BASE - 0.05, -3.45], [0, 2.95, -3.92], 0.2, 0.28, plankDark));
+  hull.add(beam([0, 2.65, -3.7], [0, 3.75, -5.35], 0.13, 0.13, plank));
+  // 갑판 판자 (가운데는 뚫려 아래 늑재가 보인다)
+  const deckY = 1.58;
+  for (const z of [-2.5, -1.72, -0.92, 0.42, 1.2, 1.98, 2.72]) {
+    const d = new THREE.Mesh(boxGeo, Math.abs(Math.round(z * 10)) % 2 ? plankLight : plank);
+    d.scale.set(widthAt(z) * 1.9, 0.09, 0.5);
+    d.position.set(0, deckY, z);
+    d.rotation.y = (z % 0.3) * 0.12;
     hull.add(d);
   }
-  // 부러진 돛대 + 찢어진 돛
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.17, 3.6, 7), plankDark);
-  mast.position.set(-0.35, 1.9, -0.6);
-  mast.rotation.z = 0.52; mast.rotation.x = 0.12;
+  // 뚫린 갑판 틈으로 떨어진 판자
+  const holePlank = new THREE.Mesh(boxGeo, plankDark);
+  holePlank.scale.set(2.0, 0.09, 0.44); holePlank.position.set(0.12, 1.34, -0.28); holePlank.rotation.set(0.55, 0.12, 0.1);
+  hull.add(holePlank);
+  // 선미 높은 갑판(선루) + 난간 기둥·난간대
+  const stern = new THREE.Mesh(boxGeo, plank);
+  stern.scale.set(1.95, 0.6, 1.15); stern.position.set(0, 1.98, 2.8);
+  hull.add(stern);
+  for (let i = 0; i < 5; i++) {
+    const post = new THREE.Mesh(boxGeo, plankDark);
+    post.scale.set(0.11, 0.62, 0.11); post.position.set(-0.86 + i * 0.43, 2.56, 3.3);
+    hull.add(post);
+  }
+  const rail = new THREE.Mesh(boxGeo, plank);
+  rail.scale.set(1.98, 0.1, 0.13); rail.position.set(0, 2.86, 3.3);
+  hull.add(rail);
+  // 선미 난간 옆에 기대어 놓인 조타륜(배의 핵심 상징)
+  const wheel = new THREE.Group();
+  const wRim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.055, 6, 16), plankDark);
+  wheel.add(wRim);
+  for (let i = 0; i < 4; i++) {
+    const sp = new THREE.Mesh(boxGeo, plank);
+    sp.scale.set(0.06, 1.0, 0.06); sp.rotation.z = i * Math.PI / 4;
+    wheel.add(sp);
+  }
+  const wHub = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.16, 8), plankDark);
+  wHub.rotation.x = Math.PI / 2; wheel.add(wHub);
+  wheel.position.set(-0.98, 2.32, 2.62); wheel.rotation.set(-0.3, 0.55, 0.15);
+  hull.add(wheel);
+  // 부러질 듯 기운 돛대 + 활대(야드)
+  const mastH = 4.2;
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, mastH, 8), plankDark);
+  mast.position.set(0.05, deckY + mastH / 2 - 0.2, 0.1);
+  mast.rotation.z = 0.09; mast.rotation.x = -0.06;
   hull.add(mast);
-  const yard = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.0, 6), plank);
-  yard.position.set(0.45, 2.9, -0.5); yard.rotation.z = Math.PI / 2 - 0.4; yard.rotation.y = 0.35;
+  const yard = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3.4, 7), plank);
+  yard.rotation.z = Math.PI / 2 - 0.12; yard.rotation.y = 0.18;
+  yard.position.set(0.22, 4.35, 0.02);
   hull.add(yard);
-  const sail = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.35, 4, 3), MATS.cloth());
-  sail.position.set(0.55, 2.2, -0.36); sail.rotation.y = 0.3; sail.rotation.z = -0.28;
+  // 찢어진 돛 천 — 아래 단이 너덜너덜 찢어져 있다
+  const sailGeo = new THREE.PlaneGeometry(2.7, 2.0, 6, 4);
+  {
+    const pos = sailGeo.attributes.position; const R = rnd(17);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i);
+      if (y < -0.2) {
+        const cut = Math.min(0.95, 0.18 + R() * 0.55 + (x > 0.35 ? 0.45 : 0));
+        pos.setY(i, y + cut);
+      }
+      pos.setZ(i, Math.sin(x * 1.3) * 0.14 * ((y + 1) * 0.5) + (R() - 0.5) * 0.06);
+    }
+    pos.needsUpdate = true;
+    sailGeo.computeVertexNormals();
+  }
+  const sail = new THREE.Mesh(sailGeo, sailMat);
+  sail.position.set(0.5, 3.28, 0.12); sail.rotation.y = 0.16; sail.rotation.z = -0.08;
   hull.add(sail);
+  // 보우스프릿에 달린 작은 찢어진 앞돛
+  const sail2Geo = new THREE.PlaneGeometry(1.35, 1.0, 4, 3);
+  {
+    const pos = sail2Geo.attributes.position; const R = rnd(23);
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      if (y < -0.1) pos.setY(i, y + Math.min(0.55, 0.1 + R() * 0.45));
+      pos.setZ(i, Math.sin(pos.getX(i) * 2.0) * 0.08);
+    }
+    pos.needsUpdate = true; sail2Geo.computeVertexNormals();
+  }
+  const sail2 = new THREE.Mesh(sail2Geo, sailMat2);
+  sail2.position.set(0.12, 3.15, -4.45); sail2.rotation.set(0.15, 1.42, 0.3);
+  hull.add(sail2);
+  // 난간에 걸쳐 늘어진 천 조각
+  const drape = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.95, 3, 2), sailMat2);
+  drape.position.set(1.12, 1.95, 2.15); drape.rotation.set(0.1, 1.35, 0.35);
+  hull.add(drape);
+  // 밧줄(시각적 디테일): 돛대 ↔ 뱃머리·선미 난간 · 현판
+  hull.add(beam([0.28, 4.32, 0.1], [0, 2.75, -3.55], 0.035, 0.035, ropeMat));
+  hull.add(beam([0.22, 4.32, 0.1], [0.2, 2.85, 3.25], 0.035, 0.035, ropeMat));
+  hull.add(beam([-1.25, 2.25, 0.15], [1.25, 2.15, 0.15], 0.03, 0.03, ropeMat));
   // 이끼 낀 부분
-  const mossPatch = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 1.6), moss);
-  mossPatch.position.set(-0.9, 0.5, 1.1); mossPatch.rotation.z = 0.6;
+  const mossPatch = new THREE.Mesh(boxGeo, moss);
+  mossPatch.scale.set(0.1, 0.34, 1.7); mossPatch.position.set(1.3, 0.72, 1.1); mossPatch.rotation.z = -0.5; mossPatch.rotation.x = 0.06;
   hull.add(mossPatch);
-  // 배사공 물건: 통 · 상자 · 밧줄 · 천
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.34, 0.66, 10), MATS.wood());
-  barrel.position.set(1.7, 0.33, 1.45); barrel.rotation.z = 0.4;
+  const mossPatch2 = new THREE.Mesh(boxGeo, moss);
+  mossPatch2.scale.set(1.3, 0.08, 0.5); mossPatch2.position.set(-0.2, 1.66, 1.05); mossPatch2.rotation.y = 0.1;
+  hull.add(mossPatch2);
+
+  // ── 배사공 물건: 통 2개 · 상자 2개 · 밧줄 뭉치 · 천 통 · 부러진 돛대 조각 · 바닥 판자 ──
+  const barrel = new THREE.Group();
+  const bBody = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.34, 0.68, 10), MATS.wood());
+  barrel.add(bBody);
+  for (const hy of [-0.22, 0.22]) {
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.325, 0.03, 5, 12), MATS.iron());
+    hoop.rotation.x = Math.PI / 2; hoop.position.y = hy; barrel.add(hoop);
+  }
+  barrel.position.set(1.85, 0.4, 1.55); barrel.rotation.z = 0.32;
   g.add(barrel);
-  const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.03, 5, 12), MATS.iron());
-  hoop.rotation.x = Math.PI / 2; hoop.position.set(1.76, 0.38, 1.45); hoop.rotation.z = 0.4;
-  g.add(hoop);
-  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.5, 0.58), MATS.woodLight());
-  crate.position.set(-1.55, 0.25, -1.1); crate.rotation.y = 0.5;
+  const barrel2 = new THREE.Group();
+  barrel2.add(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.31, 0.62, 10), MATS.wood()));
+  const hoop2 = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.03, 5, 12), MATS.iron());
+  hoop2.rotation.x = Math.PI / 2; barrel2.add(hoop2);
+  barrel2.position.set(-1.9, 0.32, 2.15); barrel2.rotation.set(Math.PI / 2 - 0.15, 0.5, 0.1);
+  g.add(barrel2);
+  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.54, 0.62), MATS.woodLight());
+  crate.position.set(-1.72, 0.28, -1.25); crate.rotation.y = 0.5;
   g.add(crate);
-  const clothRoll = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.52, 8), MATS.cloth());
-  clothRoll.rotation.z = Math.PI / 2; clothRoll.position.set(-1.1, 0.16, 0.9); clothRoll.rotation.y = 0.4;
+  const crate2 = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.4, 0.42), MATS.wood());
+  crate2.position.set(1.62, 0.2, -0.5); crate2.rotation.y = -0.3;
+  g.add(crate2);
+  const clothRoll = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.54, 8), MATS.cloth());
+  clothRoll.rotation.z = Math.PI / 2; clothRoll.position.set(-1.12, 0.17, 0.95); clothRoll.rotation.y = 0.4;
   g.add(clothRoll);
-  const ropeCoil = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.08, 6, 12), MATS.rope());
-  ropeCoil.rotation.x = Math.PI / 2; ropeCoil.position.set(0.9, 0.12, 2.1);
+  const ropeCoil = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.085, 6, 12), MATS.rope());
+  ropeCoil.rotation.x = Math.PI / 2; ropeCoil.position.set(1.0, 0.12, 2.55);
   g.add(ropeCoil);
+  const ropeCoil2 = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.07, 6, 12), MATS.rope());
+  ropeCoil2.rotation.x = Math.PI / 2; ropeCoil2.position.set(1.0, 0.24, 2.55);
+  g.add(ropeCoil2);
+  // 모래에 떨어진 부러진 돛대 윗토막 + 판자
+  const mastPiece = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 1.9, 7), plankDark);
+  mastPiece.position.set(2.25, 0.22, -1.85); mastPiece.rotation.set(Math.PI / 2 - 0.12, 0.9, 0.1);
+  g.add(mastPiece);
+  const loosePlank = new THREE.Mesh(boxGeo, plankLight);
+  loosePlank.scale.set(0.34, 0.07, 1.7); loosePlank.position.set(-2.3, 0.14, 0.55); loosePlank.rotation.y = 0.85;
+  g.add(loosePlank);
   // 주변 바위 (해변 암초)
   const rk = mat('wreckRock', { color: 0x6a6f72, roughness: 0.95, flatShading: true });
-  for (const [x, y, z, sx, sy, sz, ry] of [[-2.4, 0.35, 1.7, 1.0, 0.6, 0.9, 0.4], [2.5, 0.3, -1.4, 0.85, 0.55, 0.8, 1.6], [2.2, 0.25, 2.3, 0.6, 0.4, 0.55, 2.4], [-2.1, 0.2, -2.0, 0.55, 0.35, 0.5, 0.9]]) {
+  for (const [x, y, z, sx, sy, sz, ry] of [[-2.6, 0.35, 2.0, 1.0, 0.6, 0.9, 0.4], [2.7, 0.3, -1.8, 0.85, 0.55, 0.8, 1.6], [2.4, 0.25, 2.5, 0.6, 0.4, 0.55, 2.4], [-2.3, 0.2, -2.2, 0.55, 0.35, 0.5, 0.9]]) {
     const r = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), rk);
     r.scale.set(sx, sy, sz); r.position.set(x, y, z); r.rotation.y = ry;
     g.add(r);
   }
+  // 모래에 반쯤 파묻힌 느낌의 모래 둔덕
+  const sandMat = mat('wreckSand', { color: 0xd8bf8a, roughness: 1, flatShading: true });
+  const mound = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), sandMat);
+  mound.scale.set(2.7, 0.32, 3.9); mound.position.set(0.1, 0.02, 0.2); mound.rotation.y = 0.2;
+  g.add(mound);
+
+  g.scale.setScalar(1.18);
   shadow(g, true, true);
-  g.userData.wreck = { hull, sail, mast };
+  mound.castShadow = false;
+  g.userData.wreck = { hull, sail, sail2, mast, yard, wheel };
   g.userData.update = (dt, t) => {
-    hull.rotation.z = 0.3 + Math.sin(t * 0.8) * 0.012;
-    sail.rotation.z = -0.28 + Math.sin(t * 2.1) * 0.06;
+    hull.rotation.z = 0.17 + Math.sin(t * 0.8) * 0.012;
+    sail.rotation.z = -0.08 + Math.sin(t * 2.1) * 0.035;
+    sail2.rotation.z = 0.3 + Math.sin(t * 2.4 + 0.7) * 0.04;
   };
   return g;
 }

@@ -2,6 +2,9 @@
 //  Web Audio API 효과음 엔진 (외부 오디오 파일 없이 합성)
 // ─────────────────────────────────────────────────────────────
 
+// V0.7.1: iOS 구형 WebKit 대비 무음 WAV — 외부 파일 없이 data URI(0.03초 무음)로 <audio playsinline> 재생 언락을 시도한다
+export const SILENT_WAV_URI = 'data:audio/wav;base64,UklGRgQCAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YeABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+
 export class SoundEngine {
   constructor() {
     this.ctx = null;
@@ -14,6 +17,66 @@ export class SoundEngine {
     this._pcmBuf = null;
     this.rmsHold = 0;
     this.peakHold = 0;
+    // V0.7.1: iOS 17+ audioSession('playback') · 구형 WebKit 무음 <audio> 언락 상태
+    this.sessionType = null;
+    this.sessionSetCount = 0;
+    this._silentEl = null;
+    this.silentHtmlUnlocked = false;
+    this.resumeCalls = 0;
+  }
+
+  // V0.7.1: iOS 17+ WebKit 은 기본 'ambient' 오디오 세션이면 무음 스위치(벨소리 끔) 상태에서
+  // AudioContext 소리가 아예 나지 않는다. 'playback' 으로 두면 무음 스위치를 무시하고 재생된다.
+  // (지원 브라우저에만 navigator.audioSession 이 존재한다)
+  applyAudioSession() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.audioSession) {
+        if (navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback';
+        this.sessionType = navigator.audioSession.type || 'playback';
+        this.sessionSetCount++;
+      }
+    } catch (e) { /* noop */ }
+  }
+
+  isIOS() {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /iP(hone|ad|od)/.test(ua) || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+  }
+
+  // V0.7.1: 구형 iOS WebKit 폴백 — 사용자 제스처 안에서 <audio playsinline> 무음 WAV 를 한 번 재생해
+  // 미디어 오디오 세션을 열어 둔다. (외부 파일 없이 data URI)
+  unlockHtmlAudio() {
+    if (typeof document === 'undefined') return;
+    try {
+      if (!this._silentEl) {
+        const a = document.createElement('audio');
+        a.setAttribute('playsinline', '');
+        a.playsInline = true;
+        a.preload = 'auto';
+        a.muted = false;
+        a.volume = 0.01;
+        a.src = SILENT_WAV_URI;
+        a.setAttribute('aria-hidden', 'true');
+        a.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-10px;top:-10px';
+        (document.body || document.documentElement).appendChild(a);
+        this._silentEl = a;
+        a.addEventListener('canplaythrough', () => this._playSilentEl(), { once: true });
+      }
+      this._playSilentEl();
+    } catch (e) { /* noop */ }
+  }
+
+  _playSilentEl() {
+    const a = this._silentEl;
+    if (!a) return;
+    try {
+      a.currentTime = 0;
+      const p = a.play();
+      if (p && p.then) p.then(() => { this.silentHtmlUnlocked = true; }).catch(() => {});
+      else if (p && p.catch) p.catch(() => {});
+      else this.silentHtmlUnlocked = true;
+    } catch (e) { /* noop */ }
   }
 
   // iOS Safari WebKit: 사용자 제스처 안에서 1-sample 무음 버퍼를 한 번 재생해야
@@ -69,11 +132,14 @@ export class SoundEngine {
 
   init() {
     if (this.ctx) return;
+    // V0.7.1: AudioContext 를 만들기 전에 재생 세션으로 지정 (무음 스위치 무시)
+    this.applyAudioSession();
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
+    if (!AC) { if (this.isIOS()) this.unlockHtmlAudio(); return; }
     try {
       this.ctx = new AC();
     } catch (e) { this.ctx = null; return; }
+    if (this.isIOS()) this.unlockHtmlAudio();
     const ctx = this.ctx;
     this.master = ctx.createGain();
     this.master.gain.value = this.muted ? 0 : 0.85;   // V0.5: 0.7 → 0.85 (가청 음량 확보)
@@ -128,6 +194,9 @@ export class SoundEngine {
   }
 
   resume() {
+    this.resumeCalls++;
+    this.applyAudioSession();   // V0.7.1: 세션이 'auto'/'ambient' 로 되돌아간 경우에도 다시 playback 유지
+    if (this.isIOS() && !this._silentEl) this.unlockHtmlAudio();
     if (!this.ctx) return;
     const st = this.ctx.state;
     if (st !== 'running') {   // suspended · interrupted (iOS Safari) 모두

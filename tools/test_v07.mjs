@@ -114,7 +114,7 @@ async function runCompat(ctx) {
   }));
   R.compat = st;
   log('compat load', JSON.stringify(st));
-  ok('version is 0.7.0', st.version === '0.7.0', st.version);
+  ok('version is 0.7.1', st.version === '0.7.1', st.version);
   ok('schemaVersion stays 3 (compatible)', st.schema === 3 && st.savedSchema === 3, [st.schema, st.savedSchema]);
   ok('V0.6 save (schemaVersion 3, no level/explore/ore/clue) loads on DAY 5', st.day === 5, st.day);
   ok('old buildings get level 1 & default names (모닥불/빗물 수집기)', st.buildings.length === 2 && st.buildings.every(b => b.level === 1) && st.buildings[0].name === '모닥불' && st.buildings[1].name === '빗물 수집기', st.buildings);

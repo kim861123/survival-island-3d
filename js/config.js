@@ -2,7 +2,7 @@
 //  무인도에서 살아남기 · 공용 설정 / 지형 수학 / 아이템 / 건물 / 목표
 // ─────────────────────────────────────────────────────────────
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.7.1';
 export const SAVE_KEY = 'survival_island_3d_save_v2';
 export const SCHEMA_VERSION = 3;   // V0.6: schemaVersion 도입 (1=구세이브, 2=식수 분리, 3=난이도·품질·수면/배탈) — V0.7도 3 유지(새 필드는 기본값으로 채움)
 export const DAY_SECONDS = 420; // 하루(24시간) = 실제 7분 (1게임시간 = 17.5초)
@@ -256,8 +256,8 @@ export function buildingRefund(entry) {
 
 // 섬 탐험 랜드마크 — 동굴(북쪽 폭포 절벽 아래) · 난파선(남동쪽 해변 끝)
 export const LANDMARKS = {
-  cave:  { id: 'cave',  kind: 'cave',  name: '동굴',   icon: 'cave',  x: -5.7,  z: -10.2, r: 4.0, radius: 3.2, anchorY: 4.4, explore: { stamina: 14, torchStamina: 8 } },
-  wreck: { id: 'wreck', kind: 'wreck', name: '난파선', icon: 'wreck', x: 12.62, z: 12.62, r: 4.4, radius: 4.2, anchorY: 3.2, explore: { stamina: 12, torchStamina: 7 } },
+  cave:  { id: 'cave',  kind: 'cave',  name: '동굴',   icon: 'cave',  x: -5.7,  z: -10.2, r: 4.0, radius: 3.2, anchorY: 5.0, explore: { stamina: 14, torchStamina: 8 } },
+  wreck: { id: 'wreck', kind: 'wreck', name: '난파선', icon: 'wreck', x: 12.62, z: 12.62, r: 4.4, radius: 4.2, anchorY: 6.2, explore: { stamina: 12, torchStamina: 7 } },
 };
 export const LANDMARK_ORDER = ['cave', 'wreck'];
 
