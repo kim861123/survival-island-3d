@@ -190,14 +190,15 @@ async function runDesktop() {
   D.stageModalTitle = await page.textContent('#modal-title');
   D.stageModalText = await ev(page, () => document.getElementById('modal-body').innerText);
   ok('stage modal opens', D.stageModalTitle === '성장 단계', D.stageModalTitle);
-  ok('stage modal lists next stage checklist', D.stageModalText.includes('생존자') && D.stageModalText.includes('표류물 1개 열기'), D.stageModalText.slice(0, 120));
+  ok('stage modal has no 해금 word and shows 열리는 것', !D.stageModalText.includes('해금'), D.stageModalText.slice(0, 120));
+  ok('stage modal lists next stage checklist', D.stageModalText.includes('생존자') && D.stageModalText.includes('표류물 1개 열기') && D.stageModalText.includes('열리는 것'), D.stageModalText.slice(0, 120));
   await shoot(page, 'v03_desktop_stage_modal.png');
   await closeModal(page);
 
   // 건설 모달: 텃밭·봉화대 잠김
   await page.click('.mbtn[data-modal="build"]'); await page.waitForTimeout(500);
-  D.buildLocked = await ev(page, () => ({ farmBtn: !!document.querySelector('[data-act="build:farm"]'), beaconBtn: !!document.querySelector('[data-act="build:beacon"]'), txt: document.getElementById('modal-body').innerText.includes('탐험가 해금') }));
-  ok('farm & beacon locked at start', !D.buildLocked.farmBtn && !D.buildLocked.beaconBtn && D.buildLocked.txt, D.buildLocked);
+  D.buildLocked = await ev(page, () => ({ farmBtn: !!document.querySelector('[data-act="build:farm"]'), beaconBtn: !!document.querySelector('[data-act="build:beacon"]'), txt: document.getElementById('modal-body').innerText.includes('탐험가 단계') && !document.getElementById('modal-body').innerText.includes('해금') }));
+  ok('farm & beacon locked at start (탐험가 단계 badge)', !D.buildLocked.farmBtn && !D.buildLocked.beaconBtn && D.buildLocked.txt, D.buildLocked);
   await shoot(page, 'v03_desktop_build_locked.png');
   await closeModal(page);
 
@@ -222,7 +223,7 @@ async function runDesktop() {
   D.stageChip1 = await ev(page, () => document.getElementById('stage-chip').innerText.replace(/\s+/g, ' ').trim());
   ok('stage chip updated', D.stageChip1.includes('생존자'), D.stageChip1);
 
-  // 텃밭 해금 확인 (/해금 토스트) + 건설
+  // 텃밭 열림 확인 (단계 상승 토스트) + 건설
   await closeModal(page);
   await page.click('.mbtn[data-modal="build"]'); await page.waitForTimeout(500);
   D.farmBtnEnabled = await page.isEnabled('[data-act="build:farm"]').catch(() => false);
@@ -285,7 +286,7 @@ async function runDesktop() {
     fails.push('could not find log node for mastery test');
   }
 
-  // ── 봉화대: 탐험가 해금 확인 + 건설
+  // ── 봉화대: 탐험가 단계 확인 + 건설
   await closeModal(page);
   await ev(page, () => { __island.give('wood', 60); __island.give('stone', 20); __island.give('cloth', 6); __island.give('rope', 8); __island.teleport(1.5, 8.0); });
   await page.waitForTimeout(600);

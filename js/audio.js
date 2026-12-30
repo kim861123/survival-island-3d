@@ -9,6 +9,27 @@ export class SoundEngine {
     this.muted = false;
     this.noiseBuf = null;
     this.loops = {};
+    this._unlocked = false;
+  }
+
+  // iOS Safari WebKit: 사용자 제스처 안에서 1-sample 무음 버퍼를 한 번 재생해야
+  // AudioContext가 'interrupted'/'suspended'에서 잠금 해제된다 (V0.4.1)
+  _playSilent() {
+    if (!this.ctx) return;
+    try {
+      const buf = this.ctx.createBuffer(1, 1, this.ctx.sampleRate || 22050);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(this.ctx.destination);
+      src.start(0);
+    } catch (e) { /* noop */ }
+  }
+
+  _unlockIfNeeded() {
+    if (!this.ctx) return;
+    if (this._unlocked && this.ctx.state === 'running') return;
+    this._unlocked = true;
+    this._playSilent();
   }
 
   init() {
@@ -34,11 +55,11 @@ export class SoundEngine {
     const ocean = ctx.createBufferSource();
     ocean.buffer = buf; ocean.loop = true;
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 0.4;
-    const og = ctx.createGain(); og.gain.value = 0.05;
+    const og = ctx.createGain(); og.gain.value = 0.08;   // V0.4.1: 파도 소리 기본 음량 0.05 → 0.08
     ocean.connect(lp).connect(og).connect(this.master);
     ocean.start();
     const lfo = ctx.createOscillator(); lfo.frequency.value = 0.13;
-    const lfoG = ctx.createGain(); lfoG.gain.value = 0.035;
+    const lfoG = ctx.createGain(); lfoG.gain.value = 0.045;
     lfo.connect(lfoG).connect(og.gain);
     lfo.start();
     this.loops.ocean = og;
@@ -60,10 +81,20 @@ export class SoundEngine {
     rain.connect(hp).connect(rg).connect(this.master);
     rain.start();
     this.loops.rain = rg;
+
+    this._unlockIfNeeded();
   }
 
   resume() {
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    if (!this.ctx) return;
+    const st = this.ctx.state;
+    if (st === 'suspended' || st === 'interrupted') {
+      try {
+        const p = this.ctx.resume();
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) { /* noop */ }
+    }
+    this._unlockIfNeeded();
   }
 
   setMuted(m) {

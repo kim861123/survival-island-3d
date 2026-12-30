@@ -88,7 +88,17 @@ async function runDesktop() {
   await shoot(page, 'desktop_3d_gather.png');
 
   // 4) 바위 채집 (행동 버튼 클릭)
-  const rockNode = (await ev(page, () => __island.nodesNear)).find(n => n.type === 'rock');
+  // V0.4.1: 맵 노드 밀도가 낮아져 시작 통나무 주변(8m)에 광맥이 없을 수 있다 → 가까운 바위 지대로 이동해 찾는다
+  let rockNode = (await ev(page, () => __island.nodesNear)).find(n => n.type === 'rock');
+  if (!rockNode) {
+    for (const [tx, tz] of [[6, 9], [4, 12], [8, 5], [-2, 10], [-6, 7], [3, 11], [-9, 4], [0, -6], [6, -8], [15, 0], [-13, -6]]) {
+      await ev(page, ([x, z]) => __island.teleport(x, z), [tx, tz]);
+      await page.waitForTimeout(550);
+      rockNode = (await ev(page, () => __island.nodesNear)).find(n => n.type === 'rock');
+      if (rockNode) break;
+    }
+  }
+  if (!rockNode) throw new Error('no rock node found near any search spot');
   for (const [ox, oz] of [[-1.3, 0], [0, 1.3], [1.3, 0], [0, -1.3], [0.95, 0.95], [-0.95, 0.95]]) {
     await ev(page, ([x, z]) => __island.teleport(x, z), [rockNode.x + ox, rockNode.z + oz]);
     await page.waitForTimeout(600);

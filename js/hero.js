@@ -13,7 +13,20 @@ export function createHero() {
   const HAIR = std(0x4b2f1c, { roughness: 0.9 });
   const SHIRT = std(0xece4cf);
   const SHORTS = std(0x6e4b2a);
+  // V0.4.1: Lv.1 표류자 복장 — 낡고 빛바랜 회갈색 티셔츠 · 빛바랜 반바지 · 맨발
+  const SHIRT_OLD = std(0xb6ab97, { roughness: 0.96 });
+  const SHORTS_OLD = std(0x8d8069, { roughness: 0.96 });
+  const PATCH = std(0x9c8f79, { roughness: 0.98 });
+  const TEAR = std(0x7a6e5c, { roughness: 1 });
+  const BARE = std(0xefb88b, { roughness: 0.9 });
   const SANDAL = std(0x5a3d22);
+  // 복장 부품 — setStage()에서 한 번에 갈아 끼운다
+  const shirtMeshes = [];     // 셔츠(티셔츠) 메시: 표류자=SHIRT_OLD, 탐험가=SHIRT
+  const shortsMeshes = [];    // 반바지 메시: 표류자=SHORTS_OLD, 탐험가=SHORTS
+  const explorerOnly = [];    // Lv.2 생존자부터 보이는 탐험가 장비(배낭·머리띠·허리띠·신발·양말·팔 토시)
+  const castawayOnly = [];    // Lv.1 표류자 전용(맨발·기운 천·찢어진 자락·허리 밧줄)
+  const shoeMeshes = [];      // 신발(탐험가)
+  const bareMeshes = [];      // 맨발(표류자)
   const LEATHER = std(0x8d5a2c);
   const LEATHER_D = std(0x5e3b1a);
   const ROLL = std(0xe4d8b2);
@@ -34,15 +47,40 @@ export function createHero() {
   shoulders.scale.set(1.15, 0.5, 0.8);
   shoulders.position.y = 1.38;
   body.add(shoulders);
+  shirtMeshes.push(torso, shoulders);
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.11, 10), LEATHER_D);
   belt.position.y = 0.86;
   body.add(belt);
   const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 0.05), std(0xe0b040, { metalness: 0.6, roughness: 0.4 }));
   buckle.position.set(0, 0.86, 0.34);
   body.add(buckle);
+  explorerOnly.push(belt, buckle);
   const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.37, 0.26, 10), SHORTS);
   waist.position.y = 0.74;
   body.add(waist);
+  shortsMeshes.push(waist);
+  // 표류자: 허리 밧줄 + 기운 천(패치) + 찢어진 자락
+  const waistCord = new THREE.Mesh(new THREE.TorusGeometry(0.365, 0.022, 5, 16), ROPE);
+  waistCord.rotation.x = Math.PI / 2;
+  waistCord.position.y = 0.85;
+  body.add(waistCord);
+  const patch = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.17, 0.025), PATCH);
+  patch.position.set(-0.11, 1.19, 0.298); patch.rotation.z = 0.22;
+  body.add(patch);
+  const tear1 = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.035, 0.02), TEAR);
+  tear1.position.set(0.13, 1.04, 0.305); tear1.rotation.z = -0.32;
+  body.add(tear1);
+  const tear2 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.02), TEAR);
+  tear2.position.set(0.06, 1.31, 0.282); tear2.rotation.z = 0.16;
+  body.add(tear2);
+  castawayOnly.push(waistCord, patch, tear1, tear2);
+  for (const [x, z] of [[0, 0.35], [0.30, 0.18], [-0.31, 0.15], [-0.12, -0.33], [0.16, -0.31]]) {
+    const tri = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.16, 3), SHORTS_OLD);
+    tri.rotation.x = Math.PI;
+    tri.position.set(x, 0.6, z);
+    body.add(tri);
+    castawayOnly.push(tri);
+  }
 
   // ── 머리 ──
   const head = new THREE.Group();
@@ -74,11 +112,12 @@ export function createHero() {
     eye.position.set(x, -0.01, 0.245);
     head.add(eye);
   }
-  // 이마 띠 (모험가 두건)
+  // 이마 띠 (모험가 두건) — 탐험가 복장부터
   const band = new THREE.Mesh(new THREE.TorusGeometry(0.255, 0.035, 6, 18), std(0x3f8f5a));
   band.rotation.x = Math.PI / 2 - 0.18;
   band.position.y = 0.11;
   head.add(band);
+  explorerOnly.push(band);
 
   // ── 배낭 ──
   const pack = new THREE.Group();
@@ -102,12 +141,15 @@ export function createHero() {
     pack.add(strap);
   }
   // 어깨끈 (앞으로)
+  const packStraps = [];
   for (const x of [-0.19, 0.19]) {
     const s = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 0.04), LEATHER_D);
     s.position.set(x, 1.2, 0.27);
     s.rotation.x = -0.08;
     body.add(s);
+    packStraps.push(s);
   }
+  explorerOnly.push(pack, ...packStraps);
 
   // ── 팔 ──
   function makeArm(side) {
@@ -119,6 +161,7 @@ export function createHero() {
     const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.12, 8), ROPE);
     wrap.position.y = -0.5;
     g.add(wrap);
+    explorerOnly.push(wrap);
     const hand = new THREE.Group();
     hand.position.y = -0.66;
     g.add(hand);
@@ -127,6 +170,7 @@ export function createHero() {
     // 어깨 구슬
     const cap = new THREE.Mesh(new THREE.SphereGeometry(0.115, 8, 6), SHIRT);
     g.add(cap);
+    shirtMeshes.push(cap);
     body.add(g);
     return { g, hand };
   }
@@ -140,6 +184,7 @@ export function createHero() {
     const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.11, 0.42, 8), SHORTS);
     thigh.position.y = -0.2;
     g.add(thigh);
+    shortsMeshes.push(thigh);
     const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.085, 0.36, 8), SKIN);
     shin.position.y = -0.52;
     g.add(shin);
@@ -149,6 +194,14 @@ export function createHero() {
     const foot = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.11, 0.32), SANDAL);
     foot.position.set(0, -0.68, 0.07);
     g.add(foot);
+    // 표류자는 맨발
+    const bare = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.09, 0.3), BARE);
+    bare.position.set(0, -0.665, 0.07);
+    g.add(bare);
+    explorerOnly.push(sock, foot);
+    castawayOnly.push(bare);
+    shoeMeshes.push(foot);
+    bareMeshes.push(bare);
     root.add(g);
     return g;
   }
@@ -232,17 +285,6 @@ export function createHero() {
   }
 
   const tools = {
-    stick: (() => {
-      const g = new THREE.Group();
-      const st = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.038, 1.1, 6), WOOD);
-      st.rotation.x = Math.PI / 2;
-      st.position.z = 0.4;
-      g.add(st);
-      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), WOOD);
-      knob.position.z = 0.96;
-      g.add(knob);
-      return g;
-    })(),
     axe: makeAxe(),
     spear: makeSpear(),
     rod: makeRod(),
@@ -270,13 +312,41 @@ export function createHero() {
     fishing: false,
     yaw: Math.PI,
     fishingTime: 0,
+    stage: 0,          // V0.4.1: 성장 단계 (0 = Lv.1 표류자)
   };
 
+  // V0.4.1: 맨손이면 손에 아무것도 들지 않은 진짜 빈손
   function setTool(name) {
-    state.tool = name && tools[name] && name !== 'stick' ? name : null;
-    for (const k of Object.keys(tools)) tools[k].visible = state.tool ? (k === state.tool) : (k === 'stick');
+    state.tool = name && tools[name] ? name : null;
+    for (const k of Object.keys(tools)) tools[k].visible = state.tool ? (k === state.tool) : false;
   }
   setTool(null);
+
+  // V0.4.1: 성장 단계별 복장 — Lv.1 표류자(낡은 티셔츠·맨발·배낭 없음) / Lv.2 생존자 이상(탐험가 복장)
+  function setStage(stage) {
+    const s = Math.max(0, Math.floor(Number(stage) || 0));
+    state.stage = s;
+    const castaway = s < 1;
+    for (const m of shirtMeshes) m.material = castaway ? SHIRT_OLD : SHIRT;
+    for (const m of shortsMeshes) m.material = castaway ? SHORTS_OLD : SHORTS;
+    for (const o of explorerOnly) o.visible = !castaway;
+    for (const o of castawayOnly) o.visible = castaway;
+  }
+  setStage(0);
+
+  function getLook() {
+    return {
+      stage: state.stage,
+      outfit: state.stage < 1 ? 'castaway' : 'explorer',
+      pack: pack.visible,
+      headband: band.visible,
+      shoes: shoeMeshes.length ? shoeMeshes[0].visible : false,
+      barefoot: bareMeshes.length ? bareMeshes[0].visible : false,
+      shirt: '#' + shirtMeshes[0].material.color.getHexString(),
+      tool: state.tool,
+      heldTools: Object.keys(tools).filter(k => tools[k].visible),
+    };
+  }
 
   function startAction(dur = 0.48) {
     state.actionTimer = dur;
@@ -384,5 +454,5 @@ export function createHero() {
     if (on) state.fishingTime = 0;
   }
 
-  return { root, body, head, armL, armR, legL, legR, tools, state, setTool, startAction, update, setYaw, setFishing };
+  return { root, body, head, armL, armR, legL, legR, tools, state, setTool, setStage, getLook, startAction, update, setYaw, setFishing };
 }

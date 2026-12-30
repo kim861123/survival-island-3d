@@ -177,9 +177,9 @@ function validNodeSpot(x, z, type, minDist) {
   if (CFG.inPond(x, z, 1.2)) return false;
   const dl = CFG.dockLocal(x, z);
   if (dl.t > -3.5 && dl.t < 12 && Math.abs(dl.s) < 3.8) return false;
-  if (dist2(x, z, CFG.START.x, CFG.START.z) < 3.2) return false;
+  if (dist2(x, z, CFG.START.x, CFG.START.z) < 5.8) return false;   // V0.4.1: 스폰 바로 옆 밀집 제거
   // 시작 지점 남쪽(기본 카메라 시야)은 넓게 비워 두기
-  if (z > CFG.START.z - 1.5 && Math.abs(x - CFG.START.x) < 6.8) return false;
+  if (z > CFG.START.z - 3.2 && Math.abs(x - CFG.START.x) < 7.6) return false;
   const campD = dist2(x, z, 1.5, 4.5);
   if (type === 'palm' ? campD < 3.6 : campD < 5.2) return false;
   if (CFG.terrainSlope(x, z) > 0.6) return false;
@@ -195,12 +195,14 @@ function buildNodes() {
     const rr = CFG.islandRadius(th) * d;
     return [Math.cos(th) * rr, Math.sin(th) * rr];
   };
-  // 시작 지점 근처 보장 자원
+  // 시작 지점 근처 보장 자원 — 종류별 1개씩만, 서로 떨어뜨려 둔다 (V0.4.1: 밀집 제거)
   let p;
-  p = near(0.30, 0.85); addNode('log', p[0], p[1], 1);
-  p = near(-0.34, 0.87); addNode('rock', p[0], p[1], 2);
-  p = near(-0.54, 0.70); addNode('bush', p[0], p[1], 3);
-  p = near(0.58, 0.86); addNode('palm', p[0], p[1], 4);
+  p = near(0.30, 0.85); addNode('log', p[0], p[1], 1);      // 출발 남서쪽 통나무 (약 4.0m)
+  p = near(-0.16, 0.90); addNode('rock', p[0], p[1], 2);    // 출발 남동쪽 바위 (약 4.8m)
+  p = near(-0.46, 0.80); addNode('bush', p[0], p[1], 3);    // 동쪽 덤불 (약 7.2m)
+  p = near(0.58, 0.86); addNode('palm', p[0], p[1], 4);     // 서쪽 야자나무 (약 9.6m)
+  // 연못 남쪽 길목 덤불 1그루 (물 마시러 가는 길 · 연못 가장자리)
+  addNode('bush', CFG.POND.x, CFG.POND.z + 6.3, 5);
 
   let seed = 20;
   const scatter = (type, count, d0, d1, minDist, tryN = 60) => {
@@ -216,16 +218,17 @@ function buildNodes() {
       placed++;
     }
   };
-  scatter('palm', 14, 0.76, 0.90, 3.3);
-  scatter('palm', 5, 0.34, 0.62, 3.6);
-  scatter('log', 8, 0.68, 0.89, 2.8);
-  scatter('rock', 8, 0.64, 0.88, 2.7);
-  scatter('bush', 9, 0.52, 0.76, 2.6);
+  // V0.4.1: 섬 전체 노드 47 → 23개 (약 49%) — 해변(야자) · 숲(통나무·덤불) · 바위 지대(광맥)로 분산
+  scatter('palm', 4, 0.76, 0.90, 4.0);   // 해변 야자나무
+  scatter('palm', 2, 0.34, 0.62, 4.6);   // 숲·언덕 야자나무
+  scatter('log', 6, 0.60, 0.89, 3.7);    // 숲·해변 통나무
+  scatter('rock', 3, 0.64, 0.88, 3.8);   // 바위 지대 광맥
+  scatter('bush', 3, 0.52, 0.76, 3.7);   // 숲 가장자리 열매 덤불
 }
 
 buildNodes();
-// 저장된 노드 상태 복원
-if (Array.isArray(state.nodes)) {
+// 저장된 노드 상태 복원 — 노드 배치가 바뀐(old V0.4=47개) 세이브는 인덱스가 어긋나므로 버리고 새 배치로 시작
+if (Array.isArray(state.nodes) && state.nodes.length === nodes.length) {
   state.nodes.forEach((s, i) => {
     const n = nodes[i];
     if (!n || !s) return;
@@ -1053,6 +1056,24 @@ function addMastery(kind, n = 1) {
   }
 }
 
+// V0.4.1: '해금'이라는 단어를 쓰지 않는다 — 새로 열리는 건물·엔딩을 자연스러운 문장으로 안내
+function unlockNames(unlock) {
+  return (unlock || []).map(t => CFG.BUILDINGS[t] ? CFG.BUILDINGS[t].name : t === 'paradise' ? '낙원 엔딩' : t);
+}
+function objectParticle(word) {
+  const code = word.charCodeAt(word.length - 1);
+  return word + ((code - 0xac00) % 28 !== 0 ? '을' : '를');
+}
+function unlockToastText(nx) {
+  const un = nx.unlock || [];
+  const parts = [];
+  const bnames = un.filter(t => CFG.BUILDINGS[t]).map(t => CFG.BUILDINGS[t].name);
+  if (bnames.length === 1) parts.push(`이제 ${objectParticle(bnames[0])} 지을 수 있어요!`);
+  else if (bnames.length > 1) parts.push(`이제 ${bnames.join(' · ')}도 지을 수 있어요!`);
+  if (un.includes('paradise')) parts.push('이제 이 섬에 남기로 결심할 수 있어요!');
+  return parts.join(' ');
+}
+
 function refreshStage(silent = false) {
   let changed = false;
   while (state.stage < CFG.STAGES.length - 1) {
@@ -1062,11 +1083,12 @@ function refreshStage(silent = false) {
     changed = true;
     if (!silent) {
       audio.play('goal');
-      const un = (nx.unlock || []).map(t => CFG.BUILDINGS[t].name).join(' · ');
-      toast(`🎖️ 성장! Lv.${state.stage + 1} ${nx.name}${un ? ` — ${un} 해금!` : ''}`, 'stage');
+      const un = unlockToastText(nx);
+      toast(`🎖️ 성장! Lv.${state.stage + 1} ${nx.name}${un ? ` — ${un}` : ''}`, 'stage');
     }
   }
   if (changed) {
+    hero.setStage(state.stage);   // V0.4.1: Lv.2 생존자부터 탐험가 복장으로
     const chipEl = $('stage-chip');
     chipEl.classList.remove('flash');
     void chipEl.offsetWidth;
@@ -1716,7 +1738,7 @@ function updateGoalCard() {
     let resc, rescDone = !!state.endings.rescue;
     if (rescDone) resc = '✓';
     else if (state.rescueShip) resc = '도착!';
-    else if (!buildingUnlocked('beacon')) resc = '탐험가 해금';
+    else if (!buildingUnlocked('beacon')) resc = '탐험가 단계에 열려요';
     else if (!beaconB) resc = '짓기';
     else if (beaconB.lit) resc = '불 피움';
     else resc = '밤에 불';
@@ -1852,13 +1874,13 @@ function renderModal() {
       const affordable = canAfford(cost);
       canBuild = !complete && affordable && !locked;
       const side = locked
-        ? `<span class="tags-line warn">🔒 ${CFG.STAGES[def.unlockStage].name} 해금</span>`
+        ? `<span class="tags-line warn">🔒 ${CFG.STAGES[def.unlockStage].name} 단계</span>`
         : complete
           ? `<span class="tags-line">${type === 'raft' ? '완성 ✓ 탈출 가능!' : '건설 완료 ✓'}</span>`
           : `<button class="btn sm" data-act="build:${type}" ${canBuild ? '' : 'disabled'}>${btnLabel}</button>`;
       h += `<div class="card ${locked ? 'locked' : ''}"><svg class="big-ic"><use href="#i-${def.icon}"></use></svg><div class="info"><div class="name">${def.name}</div><div class="desc">${def.desc}${note ? ' · ' + note : ''}</div><div class="costs">${(complete || locked) ? '' : costChipsHtml(cost)}</div></div><div class="side">${side}</div></div>`;
     }
-    h += `<div class="muted-note">건물은 캐릭터 앞쪽에 미리 보기로 나타나요. 이동해서 자리를 잡고 <b>설치</b>를 누르세요. 텃밭·봉화대는 성장 단계를 올리면 해금됩니다.</div>`;
+    h += `<div class="muted-note">건물은 캐릭터 앞쪽에 미리 보기로 나타나요. 이동해서 자리를 잡고 <b>설치</b>를 누르세요. 텃밭·봉화대는 성장 단계를 올리면 지을 수 있어요.</div>`;
     body.innerHTML = h;
     return;
   }
@@ -1894,13 +1916,13 @@ function renderModal() {
     h += `<div class="kv"><span>멧돼지 격퇴 / 습격</span><b>${state.statsLife.boars || 0} / ${state.statsLife.raids || 0}회</b></div>`;
     h += `<div class="kv"><span>겪은 사건</span><b>${state.statsLife.events || 0}회</b></div>`;
     h += `<div style="height:8px"></div>`;
-    h += `<button class="opt-btn" data-act="open-stage">${icon('stage')}<div><div>성장 단계 · 숙련도 보기</div><div class="od">다음 단계 조건과 해금, 벌목·채석·낚시 숙련도, 엔딩 도감</div></div></button>`;
+    h += `<button class="opt-btn" data-act="open-stage">${icon('stage')}<div><div>성장 단계 · 숙련도 보기</div><div class="od">다음 단계 조건과 새로 열리는 것, 벌목·채석·낚시 숙련도, 엔딩 도감</div></div></button>`;
     h += `<button class="opt-btn" data-act="toggle-sound">${icon(state.muted ? 'mute' : 'sound')}<div><div>${state.muted ? '소리 켜기' : '소리 끄기'}</div><div class="od">파도·벌목·모닥불 등 모든 효과음</div></div></button>`;
     h += `<button class="opt-btn" data-act="save">${icon('check')}<div><div>지금 저장하기</div><div class="od">자동 저장도 5초마다 된답니다</div></div></button>`;
     h += `<button class="opt-btn" data-act="newgame">${icon('house')}<div><div>${confirmNewGame ? '정말 처음부터? 한 번 더 누르세요!' : '무인도에 다시 불시착 (처음부터)'}</div><div class="od">모든 진행을 지우고 DAY 1로 돌아가요</div></div></button>`;
     h += `<div class="sec-title">조작 방법</div>`;
     h += `<div class="muted-note">· PC: <b>WASD / 방향키</b> 이동 · <b>스페이스·E</b> 행동 · <b>1~8</b> 핫바 · <b>드래그</b> 카메라 회전 · <b>휠</b> 확대/축소<br>· 모바일: 왼쪽 <b>조이스틱</b> 이동 · 오른쪽 <b>행동</b> 버튼 · 한 손가락 드래그 회전 · 두 손가락 핀치 확대</div>`;
-    h += `<div class="sec-title">게임 정보</div><div class="muted-note">무인도에서 살아남기 (SURVIVAL ISLAND : THE LAST CASTAWAY) · V0.4 · Three.js 3D 쿼터뷰 생존·건설 웹게임</div>`;
+    h += `<div class="sec-title">게임 정보</div><div class="muted-note">무인도에서 살아남기 (SURVIVAL ISLAND : THE LAST CASTAWAY) · V0.4.1 · Three.js 3D 쿼터뷰 생존·건설 웹게임</div>`;
     body.innerHTML = h;
     if (confirmNewGame) body.querySelector('[data-act="newgame"]').classList.add('danger');
     return;
@@ -1918,7 +1940,7 @@ function renderModal() {
         const ok = n.test(state);
         h += `<div class="chk ${ok ? 'done' : ''}">${icon(ok ? 'check' : 'pin')}<span>${n.text}</span></div>`;
       }
-      if (nx.unlock) h += `<div class="muted-note" style="margin-top:4px">해금: ${nx.unlock.map(t => CFG.BUILDINGS[t].name).join(', ')}</div>`;
+      if (nx.unlock) h += `<div class="muted-note" style="margin-top:4px">열리는 것: ${unlockNames(nx.unlock).join(', ')}</div>`;
     } else {
       h += `<div class="muted-note">최고 단계에 올랐어요! 당신이 이 섬의 주인입니다 🏝️</div>`;
     }
@@ -2205,6 +2227,7 @@ function newGame() {
   }
   heroX = CFG.START.x; heroZ = CFG.START.z; heroY = CFG.terrainHeight(heroX, heroZ); facing = Math.PI;
   hero.setTool(null); hero.setFishing(false);
+  hero.setStage(0);   // V0.4.1: 새 게임은 Lv.1 표류자 복장부터
   state.equipped = null;
   spawnDrift();
   forceAtmo();
@@ -2823,6 +2846,7 @@ function boot() {
   applyViewportHeight();
   renderer.setSize($('app').clientWidth, $('app').clientHeight, false);
   heroY = groundY(heroX, heroZ);
+  hero.setStage(state.stage);   // V0.4.1: 세이브의 성장 단계에 맞는 복장
   if (state.equipped && state.tools[state.equipped]) hero.setTool(state.equipped);
   hero.root.position.set(heroX, heroY, heroZ);
   hero.setYaw(facing, 0, true);
@@ -2898,8 +2922,23 @@ function boot() {
     screenToGround(cx, cy) { const p = screenToGround(cx, cy); return p ? { x: +p.x.toFixed(2), z: +p.z.toFixed(2) } : null; },
     placeAnchor(x, z) { if (!placing) return false; placing.anchor = (x === null || z === null) ? null : { x, z }; return true; },
     save, newGame, forceAtmo,
+    // ── V0.4.1 디버그/테스트 훅 (복장 · 사운드 잠금 해제 · 자원 밀도) ──
+    get version() { return '0.4.1'; },
+    get heroLook() { return hero.getLook(); },
+    get audio() {
+      if (!audio.ctx) return null;
+      return { state: audio.ctx.state, sampleRate: audio.ctx.sampleRate, ocean: audio.loops.ocean ? +audio.loops.ocean.gain.value.toFixed(4) : null, muted: audio.muted };
+    },
+    get nodeSummary() {
+      const byType = { palm: 0, log: 0, rock: 0, bush: 0 };
+      for (const n of nodes) byType[n.type] = (byType[n.type] || 0) + 1;
+      return { total: nodes.length, byType };
+    },
   };
-  window.addEventListener('pointerdown', ensureAudio, { once: false });
+  // V0.4.1: iOS Safari WebKit 오디오 잠금 해제 — pointerdown뿐 아니라 터치·클릭·키 입력 모두에서 ensureAudio
+  for (const evt of ['pointerdown', 'touchstart', 'touchend', 'click', 'keydown']) {
+    window.addEventListener(evt, ensureAudio, { once: false, passive: true });
+  }
   refreshStage(true); // 구세이브도 불러오자마자 성취 기반 단계로 재계산 (조용히)
   clock.start();
   frame();
