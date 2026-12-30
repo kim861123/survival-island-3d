@@ -3034,6 +3034,7 @@ function advanceDay() {
   refreshStage();
   updateGoalCard();
   rollDailyEvent();   // V0.4: 새 날의 일일 이벤트 판정 (하루 한 번 · 같은 날 중복 없음)
+  save();             // V0.7.1: 새 날의 표류물(위치·종류)을 즉시 저장 — 날이 바뀐 직후 새로고침해도 새로 뽑지 않는다
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -4565,6 +4566,10 @@ function boot() {
   for (const evt of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown']) {
     window.addEventListener(evt, ensureAudio, { once: false, passive: true });
   }
+  // V0.7.1: 백그라운드에서 돌아올 때(iOS 는 앱 전환에 오디오가 interrupted 될 수 있다) 재생 세션·resume 을 다시 잡는다
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && audio.ctx) audio.resume();
+  });
   refreshStage(true); // 구세이브도 불러오자마자 성취 기반 단계로 재계산 (조용히)
   clock.start();
   frame();

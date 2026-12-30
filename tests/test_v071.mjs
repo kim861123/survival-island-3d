@@ -49,6 +49,21 @@ const waitModalHidden = (page, t = 10000) => page.waitForFunction(() => document
 const closeModalIfOpen = async (page) => { if (await ev(page, () => __island.modalKind)) { await page.click('#modal-close'); await waitModalHidden(page).catch(() => {}); await frames(page, 2); return true; } return false; };
 const snapInv = page => ev(page, () => { const i = __island.state.inv; return { wood: i.wood, stone: i.stone, leaf: i.leaf, fiber: i.fiber, rope: i.rope, cloth: i.cloth, berry: i.berry, coconut: i.coconut, fish: i.fish, canned: i.canned, purifiedWater: i.purifiedWater, ore: i.ore, clue: i.clue }; });
 const SAVE_KEY = 'survival_island_3d_save_v2';
+// 표류물 옆(섬 안쪽 + 접선 오프셋)으로 옮겨가 표류물 타깃을 잡는다 — 난파선 등 다른 타깃과 겹치는 자리를 피한다
+async function standAtDrift(page) {
+  const dr = await ev(page, () => __island.drift);
+  if (!dr || !dr.active) return null;
+  const dl = Math.hypot(dr.x, dr.z) || 1;
+  const ux = -dr.x / dl, uz = -dr.z / dl;     // 섬 안쪽 방향
+  const px = -uz, pz = ux;                    // 접선 방향
+  for (const [a, b] of [[1.8, 0], [1.6, 0], [2.0, 0], [1.8, 0.9], [1.8, -0.9], [1.6, 1.3], [1.6, -1.3], [2.0, 0.9], [2.0, -0.9], [2.2, 0], [1.4, 0]]) {
+    await ev(page, ([x, z]) => __island.teleport(x, z), [dr.x + ux * a + px * b, dr.z + uz * a + pz * b]);
+    await frames(page, 3);
+    const t = await ev(page, () => __island.target);
+    if (t && t.kind === 'drift') return t;
+  }
+  return null;
+}
 
 // iOS 17+ navigator.audioSession 모킹 (Chromium 에는 없다) — type 대입을 기록한다
 const AUDIO_SESSION_MOCK = () => {
@@ -158,16 +173,7 @@ async function runDesktop() {
   log('drift init', JSON.stringify(d0));
   ok('fresh DAY 1: one active drift with saved state (day 1, active 1)', !!d0.drift && d0.drift.active === true && d0.ds.saved && d0.ds.saved.day === 1 && d0.ds.saved.active === 1, d0);
   if (d0.drift) {
-    const dl = Math.hypot(d0.drift.x, d0.drift.z);
-    await ev(page, ([x, z]) => __island.teleport(x, z), [d0.drift.x * (1 - 2.2 / dl), d0.drift.z * (1 - 2.2 / dl)]);
-    await frames(page, 4);
-    const tgt = await ev(page, () => __island.target);
-    if (!tgt || tgt.kind !== 'drift') {
-      // 한 번 더 정확한 쪽으로 접근
-      await ev(page, ([x, z]) => __island.teleport(x, z), [d0.drift.x * (1 - 1.7 / dl), d0.drift.z * (1 - 1.7 / dl)]);
-      await frames(page, 4);
-    }
-    const tgt2 = await ev(page, () => __island.target);
+    const tgt2 = await standAtDrift(page);
     log('drift target', JSON.stringify(tgt2));
     ok('standing at drift targets 표류물', !!tgt2 && tgt2.kind === 'drift', tgt2);
     const invBefore = await snapInv(page);
@@ -212,14 +218,7 @@ async function runDesktop() {
     // DAY 2 표류물 열기 → driftOpened 2, 다시 새로고침해도 재스폰 없음
     await closeModalIfOpen(page);
     if (keep2.drift) {
-      const dl2 = Math.hypot(posBefore.x, posBefore.z);
-      await ev(page, ([x, z]) => __island.teleport(x, z), [posBefore.x * (1 - 2.2 / dl2), posBefore.z * (1 - 2.2 / dl2)]);
-      await frames(page, 4);
-      if (!((await ev(page, () => __island.target)) || {}).kind?.includes('drift')) {
-        await ev(page, ([x, z]) => __island.teleport(x, z), [posBefore.x * (1 - 1.7 / dl2), posBefore.z * (1 - 1.7 / dl2)]);
-        await frames(page, 4);
-      }
-      const t2 = await ev(page, () => __island.target);
+      const t2 = await standAtDrift(page);
       ok('day 2 drift can be targeted at its kept position', !!t2 && t2.kind === 'drift', t2);
       await page.keyboard.press('Space');
       const opened2 = await waitUntil(page, () => __island.state.driftOpened >= 2, null, 15000);
@@ -310,6 +309,10 @@ async function runDesktop() {
     ok('locked audio (suspended): hint appears next to mute button with tap instruction', suspended && hintShown && hint.hint.text.includes('소리') && hint.hint.text.includes('탭'), hint);
     ok('hint sits next to the top mute button row inside the viewport', hint.rect.r <= hint.rect.vw + 1 && Math.abs(hint.rect.r - hint.sys.r) <= 12 && hint.rect.t >= hint.sys.t && hint.rect.t - hint.sys.b <= 90, { hint: hint.rect, mute: hint.mute, sys: hint.sys });
     ok('tapping the hint calls resume() and unblocks audio (running, hint hidden)', resumed && hintHidden && rc1 > rc0, { resumed, hintHidden, rc0, rc1 });
+    // visibilitychange 로 복귀할 때도 오디오 세션·resume 을 다시 잡는다
+    const vc = await ev(p2, () => { const before = __island.audio.resumeCalls; document.dispatchEvent(new Event('visibilitychange')); return { before, after: __island.audio.resumeCalls, vis: document.visibilityState }; });
+    R.audio.visibility = vc;
+    ok('visibilitychange(visible) re-applies audio resume/session on return', vc.after > vc.before, vc);
     // 음소거 버튼: muted 상태 반영·복원
     await p2.click('#btn-mute'); await p2.waitForTimeout(350);
     const muted = await ev(p2, () => ({ muted: __island.audio.muted, master: __island.audio.master, savedMuted: __island.state.muted, icon: document.querySelector('#btn-mute use').getAttribute('href') }));
