@@ -10,6 +10,10 @@ export class SoundEngine {
     this.noiseBuf = null;
     this.loops = {};
     this._unlocked = false;
+    this.analyser = null;
+    this._pcmBuf = null;
+    this.rmsHold = 0;
+    this.peakHold = 0;
   }
 
   // iOS Safari WebKit: 사용자 제스처 안에서 1-sample 무음 버퍼를 한 번 재생해야
@@ -25,12 +29,43 @@ export class SoundEngine {
     } catch (e) { /* noop */ }
   }
 
+  // V0.5: Chrome/Safari 잠금 해제 수정 — 실제 running 상태가 된 뒤에만 _unlocked = true 로 표시한다.
+  // (예전에는 init() 직후 suspended 상태에서도 _unlocked=true 가 되어, 이후 클릭에서 무음 샘플을 다시 재생하지 않았다)
   _unlockIfNeeded() {
     if (!this.ctx) return;
-    if (this._unlocked && this.ctx.state === 'running') return;
-    this._unlocked = true;
+    if (this.ctx.state === 'running') {
+      if (!this._unlocked) { this._unlocked = true; this._playSilent(); }
+      return;
+    }
     this._playSilent();
   }
+
+  // V0.5: 실제 출력 PCM 레벨 측정 (검증용) — AnalyserNode에서 RMS·피크를 읽는다
+  getOutputLevel() {
+    if (!this.ctx || !this.analyser) return { rms: 0, peak: 0, state: this.ctx ? this.ctx.state : null };
+    if (this.ctx.state !== 'running') return { rms: 0, peak: 0, state: this.ctx.state };
+    const n = this.analyser.fftSize;
+    const buf = this._pcmBuf || (this._pcmBuf = new Float32Array(n));
+    this.analyser.getFloatTimeDomainData(buf);
+    let sum = 0, peak = 0;
+    for (let i = 0; i < n; i++) { const v = buf[i]; sum += v * v; const a = v < 0 ? -v : v; if (a > peak) peak = a; }
+    return { rms: Math.sqrt(sum / n), peak, state: this.ctx.state };
+  }
+
+  // 매 프레임 호출: 짧은 효과음도 놓치지 않도록 순간 최댓값을 유지한다
+  sampleLevel() {
+    if (!this.ctx || !this.analyser || this.ctx.state !== 'running') return;
+    const n = this.analyser.fftSize;
+    const buf = this._pcmBuf || (this._pcmBuf = new Float32Array(n));
+    this.analyser.getFloatTimeDomainData(buf);
+    let sum = 0, peak = 0;
+    for (let i = 0; i < n; i++) { const v = buf[i]; sum += v * v; const a = v < 0 ? -v : v; if (a > peak) peak = a; }
+    const rms = Math.sqrt(sum / n);
+    if (rms > this.rmsHold) this.rmsHold = rms;
+    if (peak > this.peakHold) this.peakHold = peak;
+  }
+
+  resetLevelHold() { this.rmsHold = 0; this.peakHold = 0; }
 
   init() {
     if (this.ctx) return;
@@ -41,8 +76,13 @@ export class SoundEngine {
     } catch (e) { this.ctx = null; return; }
     const ctx = this.ctx;
     this.master = ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.7;
-    this.master.connect(ctx.destination);
+    this.master.gain.value = this.muted ? 0 : 0.85;   // V0.5: 0.7 → 0.85 (가청 음량 확보)
+    // V0.5: AnalyserNode를 master → destination 사이에 두어 실제 출력 PCM을 잴 수 있게 한다
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.analyser.smoothingTimeConstant = 0.2;
+    this.master.connect(this.analyser);
+    this.analyser.connect(ctx.destination);
 
     // 노이즈 버퍼 (2초 화이트 노이즈)
     const len = ctx.sampleRate * 2;
@@ -54,12 +94,14 @@ export class SoundEngine {
     // ── 바다 잔물결 (노이즈 → 저역 통과 + 느린 LFO) ──
     const ocean = ctx.createBufferSource();
     ocean.buffer = buf; ocean.loop = true;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 0.4;
-    const og = ctx.createGain(); og.gain.value = 0.08;   // V0.4.1: 파도 소리 기본 음량 0.05 → 0.08
+    // V0.5: 파도가 PC·모바일 스피커에서 들리도록 저역 420→700Hz, 음량 0.08→0.13
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700; lp.Q.value = 0.5;
+    const og = ctx.createGain(); og.gain.value = 0.13;
     ocean.connect(lp).connect(og).connect(this.master);
     ocean.start();
+    this.loops.oceanFilter = lp;
     const lfo = ctx.createOscillator(); lfo.frequency.value = 0.13;
-    const lfoG = ctx.createGain(); lfoG.gain.value = 0.045;
+    const lfoG = ctx.createGain(); lfoG.gain.value = 0.055;
     lfo.connect(lfoG).connect(og.gain);
     lfo.start();
     this.loops.ocean = og;
@@ -88,18 +130,21 @@ export class SoundEngine {
   resume() {
     if (!this.ctx) return;
     const st = this.ctx.state;
-    if (st === 'suspended' || st === 'interrupted') {
+    if (st !== 'running') {   // suspended · interrupted (iOS Safari) 모두
       try {
         const p = this.ctx.resume();
-        if (p && p.catch) p.catch(() => {});
+        if (p && p.then) p.then(() => { if (this.ctx && this.ctx.state === 'running') this._unlocked = true; }).catch(() => {});
+        else if (p && p.catch) p.catch(() => {});
       } catch (e) { /* noop */ }
+    } else {
+      this._unlocked = true;
     }
     this._unlockIfNeeded();
   }
 
   setMuted(m) {
     this.muted = !!m;
-    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.7, this.ctx.currentTime, 0.05);
+    if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime, 0.05);
   }
 
   setFire(level) {
@@ -148,56 +193,58 @@ export class SoundEngine {
 
   play(name) {
     if (!this.ctx) return;
+    // V0.5: Chrome은 pointerdown을 user activation으로 보지 않을 때가 있어, 효과음 재생 직전에도 resume을 확인한다
+    if (this.ctx.state !== 'running') this.resume();
     switch (name) {
       case 'chop':
-        this.noise(0.12, 'bandpass', 950, 0.5, 500, 0, 1.2);
-        this.tone(150, 'sine', 0.13, 0.5, 62);
+        this.noise(0.12, 'bandpass', 1050, 0.62, 520, 0, 1.2);
+        this.tone(150, 'sine', 0.13, 0.62, 62);
         break;
       case 'chop2':
-        this.noise(0.16, 'lowpass', 1200, 0.55, 200, 0, 1);
-        this.tone(110, 'sine', 0.18, 0.6, 45);
-        this.tone(240, 'triangle', 0.08, 0.25, 120);
+        this.noise(0.16, 'lowpass', 1250, 0.7, 220, 0, 1);
+        this.tone(110, 'sine', 0.18, 0.72, 45);
+        this.tone(240, 'triangle', 0.08, 0.32, 120);
         break;
       case 'mine':
-        this.noise(0.07, 'highpass', 2600, 0.35, 1400, 0, 2);
-        this.tone(460, 'square', 0.045, 0.12, 230);
-        this.tone(170, 'sine', 0.11, 0.45, 80);
+        this.noise(0.07, 'highpass', 2600, 0.46, 1400, 0, 2);
+        this.tone(460, 'square', 0.045, 0.16, 230);
+        this.tone(170, 'sine', 0.11, 0.58, 80);
         break;
       case 'gather':
-        this.noise(0.09, 'highpass', 3200, 0.14, 2200);
-        this.tone(560, 'sine', 0.08, 0.18, 820);
+        this.noise(0.09, 'highpass', 3200, 0.22, 2200);
+        this.tone(560, 'sine', 0.08, 0.24, 820);
         break;
       case 'pickup':
-        this.tone(660, 'triangle', 0.07, 0.2, 880);
-        this.tone(990, 'triangle', 0.09, 0.18, 1180, 0.06);
+        this.tone(660, 'triangle', 0.07, 0.28, 880);
+        this.tone(990, 'triangle', 0.09, 0.24, 1180, 0.06);
         break;
       case 'click':
-        this.tone(720, 'triangle', 0.045, 0.14, 560);
+        this.tone(720, 'triangle', 0.05, 0.22, 560);
         break;
       case 'error':
-        this.tone(210, 'square', 0.1, 0.12, 160);
-        this.tone(150, 'square', 0.13, 0.1, 110, 0.09);
+        this.tone(210, 'square', 0.1, 0.18, 160);
+        this.tone(150, 'square', 0.13, 0.15, 110, 0.09);
         break;
       case 'build':
         for (let i = 0; i < 3; i++) {
-          this.tone(210, 'sine', 0.09, 0.5, 80, i * 0.13);
-          this.noise(0.05, 'bandpass', 1400, 0.3, 700, i * 0.13, 1.5);
+          this.tone(210, 'sine', 0.09, 0.62, 80, i * 0.13);
+          this.noise(0.05, 'bandpass', 1400, 0.38, 700, i * 0.13, 1.5);
         }
-        this.tone(523, 'triangle', 0.12, 0.2, 660, 0.42);
-        this.tone(784, 'triangle', 0.16, 0.2, 990, 0.52);
+        this.tone(523, 'triangle', 0.12, 0.26, 660, 0.42);
+        this.tone(784, 'triangle', 0.16, 0.26, 990, 0.52);
         break;
       case 'goal':
-        [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 'triangle', 0.18, 0.22, null, i * 0.09));
+        [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 'triangle', 0.18, 0.28, null, i * 0.09));
         break;
       case 'eat':
-        for (let i = 0; i < 3; i++) this.noise(0.07, 'lowpass', 900, 0.35, 300, i * 0.1);
-        this.tone(320, 'sine', 0.1, 0.15, 240, 0.32);
+        for (let i = 0; i < 3; i++) this.noise(0.07, 'lowpass', 900, 0.42, 300, i * 0.1);
+        this.tone(320, 'sine', 0.1, 0.18, 240, 0.32);
         break;
       case 'drink':
-        for (let i = 0; i < 3; i++) this.tone(280 + i * 60, 'sine', 0.11, 0.25, 420 + i * 60, i * 0.13);
+        for (let i = 0; i < 3; i++) this.tone(280 + i * 60, 'sine', 0.11, 0.3, 420 + i * 60, i * 0.13);
         break;
       case 'splash':
-        this.noise(0.32, 'lowpass', 1500, 0.4, 300, 0, 0.8);
+        this.noise(0.32, 'lowpass', 1500, 0.5, 300, 0, 0.8);
         break;
       case 'sleep':
         [440, 370, 311, 262].forEach((f, i) => this.tone(f, 'sine', 0.35, 0.16, null, i * 0.22));
@@ -256,6 +303,20 @@ export class SoundEngine {
         // 돌고래 소리 — 높은 꺾임
         this.tone(1250, 'sine', 0.16, 0.1, 2200);
         this.tone(1800, 'sine', 0.14, 0.08, 1300, 0.16);
+        break;
+      // ── V0.5 도구·채집·환경 효과음 ──
+      case 'cast':
+        // 낚싯대 캐스팅 — 휘두르는 바람 소리
+        this.noise(0.22, 'bandpass', 900, 0.3, 2400, 0, 1.1);
+        this.tone(520, 'sine', 0.12, 0.12, 900);
+        break;
+      case 'sparkle':
+        // 건설 완공 반짝임
+        [880, 1174, 1568].forEach((f, i) => this.tone(f, 'triangle', 0.14, 0.13, null, i * 0.05));
+        break;
+      case 'rustle':
+        // 나뭇잎·덤불 바스락
+        this.noise(0.14, 'highpass', 2400, 0.18, 1200, 0, 0.8);
         break;
       default: break;
     }

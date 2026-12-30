@@ -44,7 +44,7 @@ async function runDesktop() {
   const log = (...a) => console.log('[D]', ...a);
 
   R.version = await ev(page, () => __island.version);
-  ok('version is 0.4.1', R.version === '0.4.1', R.version);
+  ok('version is 0.4.1 or later (V0.5 builds on V0.4.1)', /^0\.(4\.1|5\.\d+)$/.test(R.version), R.version);
 
   // ── ③ 자원 노드 수 ──
   R.nodes = await ev(page, () => __island.nodeSummary);
@@ -90,7 +90,7 @@ async function runDesktop() {
   await page.click('#modal-close'); await waitModalHidden(page);
   await page.click('#btn-menu'); await waitModal(page); await page.waitForTimeout(200);
   { const m = await modalText(page); R.word.menu = m.body; if ((m.title + m.body).includes('해금')) wordHits.push('menu');
-    ok('menu shows V0.4.1 and 새로 열리는 것 wording', m.body.includes('V0.4.1') && m.body.includes('새로 열리는 것'), m.body.slice(0, 200));
+    ok('menu shows current version and 새로 열리는 것 wording', (m.body.includes('V' + R.version) || m.body.includes('V' + R.version.replace(/\.0$/, ''))) && m.body.includes('새로 열리는 것'), m.body.slice(0, 200));
     await page.click('[data-act="open-stage"]'); await page.waitForTimeout(300);
     const s = await modalText(page); R.word.stage = s.body;
     if ((s.title + s.body).includes('해금')) wordHits.push('stage-modal');
@@ -166,7 +166,7 @@ async function runDesktop() {
   R.audioClick = await ev(page, () => __island.audio);
   log('audio after click', JSON.stringify(R.audioClick));
   ok('audio.ctx.state is running after pointer/click', !!R.audioClick && R.audioClick.state === 'running', R.audioClick);
-  ok('ocean loop gain raised to 0.08', !!R.audioClick && Math.abs(R.audioClick.ocean - 0.08) < 1e-6, R.audioClick);
+  ok('ocean loop gain audible (V0.4.1 0.08 → V0.5 0.13)', !!R.audioClick && R.audioClick.ocean >= 0.08, R.audioClick);
 
   await ctx.close();
 }

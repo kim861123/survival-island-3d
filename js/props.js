@@ -332,10 +332,28 @@ function makeCampfire() {
   const glow = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb040, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }));
   glow.position.y = 0.38;
   g.add(glow);
+  // V0.5: 불티(작은 가산 점) — 불꽃 위로 톡톡 튀어 오른다
+  const EN = 14;
+  const epos = new Float32Array(EN * 3);
+  const eseeds = [];
+  for (let i = 0; i < EN; i++) { eseeds.push({ p: Math.random(), ox: (Math.random() - 0.5) * 0.36, oz: (Math.random() - 0.5) * 0.36, sp: 0.42 + Math.random() * 0.38, sw: Math.random() * 6.28 }); epos[i * 3 + 1] = -99; }
+  const eg = new THREE.BufferGeometry();
+  eg.setAttribute('position', new THREE.BufferAttribute(epos, 3));
+  const embers = new THREE.Points(eg, new THREE.PointsMaterial({ color: 0xffb24a, size: 0.24, map: softDotTexture(), transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending, alphaTest: 0.02 }));
+  embers.frustumCulled = false;
+  g.add(embers);
+  // V0.5: 바닥으로 퍼지는 화광(가산 원)
+  const glowRing = new THREE.Mesh(new THREE.CircleGeometry(2.0, 24), new THREE.MeshBasicMaterial({ map: softDotTexture(), color: 0xff9a3a, transparent: true, opacity: 0.14, depthWrite: false, blending: THREE.AdditiveBlending }));
+  glowRing.rotation.x = -Math.PI / 2;
+  glowRing.position.y = 0.07;
+  g.add(glowRing);
   shadow(g, true, true);
   flames.forEach(f => { f.castShadow = false; });
+  smoke.castShadow = false; embers.castShadow = false; glowRing.castShadow = false;
+  glow.castShadow = false;
   smoke.userData.isFx = true;
-  g.userData.campfire = { flames, smoke, seeds, light, glow };
+  embers.userData.isFx = true;
+  g.userData.campfire = { flames, smoke, seeds, light, glow, embers, eseeds, glowRing };
   g.userData.update = (dt, t, night) => {
     const cf = g.userData.campfire;
     for (const f of cf.flames) {
@@ -343,17 +361,28 @@ function makeCampfire() {
       const k = 0.82 + 0.28 * Math.sin(t * 9 + u.ph) + 0.12 * Math.sin(t * 17 + u.ph * 2);
       f.scale.set(0.9 + 0.12 * Math.sin(t * 11 + u.ph), k, 0.9 + 0.12 * Math.cos(t * 13 + u.ph));
       f.position.y = u.by + (k - 1) * u.h * 0.35;
+      f.rotation.z = Math.sin(t * 4.6 + u.ph) * 0.07;
     }
     cf.glow.scale.setScalar(0.9 + 0.15 * Math.sin(t * 12));
-    cf.light.intensity = (14 + night * 52) * (0.88 + 0.12 * Math.sin(t * 13.7) * Math.sin(t * 7.3));
+    cf.light.intensity = (16 + night * 56) * (0.88 + 0.12 * Math.sin(t * 13.7) * Math.sin(t * 7.3));
+    cf.glowRing.material.opacity = (0.06 + night * 0.42) * (0.85 + 0.15 * Math.sin(t * 8.5));
+    cf.glowRing.scale.setScalar(1 + 0.04 * Math.sin(t * 6.1));
     const arr = cf.smoke.geometry.attributes.position.array;
     cf.seeds.forEach((s, i) => {
       const u = (t * s.sp + s.p) % 1;
-      arr[i * 3] = s.ox * (1 + u * 2.2) + Math.sin(t + i) * 0.15 * u;
-      arr[i * 3 + 1] = 1.1 + u * 4.2;
-      arr[i * 3 + 2] = s.oz * (1 + u * 2.2);
+      arr[i * 3] = s.ox * (1 + u * 2.4) + Math.sin(t + i) * 0.18 * u;
+      arr[i * 3 + 1] = 1.15 + u * 4.6;
+      arr[i * 3 + 2] = s.oz * (1 + u * 2.4);
     });
     cf.smoke.geometry.attributes.position.needsUpdate = true;
+    const ea = cf.embers.geometry.attributes.position.array;
+    cf.eseeds.forEach((s, i) => {
+      const u = (t * s.sp + s.p) % 1;
+      ea[i * 3] = s.ox * (1 + u * 1.3) + Math.sin(t * 7 + s.sw + i) * 0.16 * u;
+      ea[i * 3 + 1] = 0.55 + u * 2.9;
+      ea[i * 3 + 2] = s.oz * (1 + u * 1.3) + Math.cos(t * 6 + s.sw) * 0.12 * u;
+    });
+    cf.embers.geometry.attributes.position.needsUpdate = true;
   };
   return g;
 }
@@ -886,63 +915,154 @@ export function makeBoar() {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  파티클 풀 (나무 조각·돌 조각·먼지·불꽃)
+//  V0.5 파티클 풀 — 모양별(나무조각·돌조각·나뭇잎·먼지·불티·물방울) + 충격파 링 풀
+//  모든 오브젝트를 미리 만들어 두고 재사용한다 (실행 중 생성·삭제 없음 → 모바일에서도 가볍다)
 // ─────────────────────────────────────────────────────────────
 
 export class ParticlePool {
-  constructor(scene, count = 90) {
+  constructor(scene, count = 140) {
     this.scene = scene;
     this.items = [];
-    const geo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
-    const colors = [0xc98a4a, 0x9a9a9a, 0x6fbf4a, 0xffffff, 0xffc04a, 0xe8d9b0, 0x58b8e8, 0xc94a3a];
-    this.mats = new Map();
-    for (const c of colors) this.mats.set(c, new THREE.MeshBasicMaterial({ color: c }));
-    this.matCache = this.mats;
+    this.geo = {
+      box: new THREE.BoxGeometry(0.14, 0.14, 0.14),
+      chip: new THREE.TetrahedronGeometry(0.115, 0),        // 나무·돌 조각
+      leaf: new THREE.PlaneGeometry(0.2, 0.12),             // 나뭇잎(팔랑거림)
+      dust: new THREE.SphereGeometry(0.16, 5, 4),           // 먼지 뭉게
+      spark: new THREE.OctahedronGeometry(0.07, 0),         // 반짝임(가산)
+      drop: new THREE.SphereGeometry(0.075, 5, 4),          // 물방울·열매
+    };
+    this.geoDefaults = {
+      box: { size: 0.7, grow: 0 }, chip: { size: 0.95, grow: 0 }, leaf: { size: 1.35, grow: 0 },
+      dust: { size: 1.0, grow: 2.0 }, spark: { size: 1.15, grow: 0 }, drop: { size: 1.05, grow: 0 },
+    };
+    this.matCache = new Map();
     for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(geo, this.mats.get(0xc98a4a));
+      const m = new THREE.Mesh(this.geo.box, this.getMat(0xc98a4a, false));
       m.visible = false;
       scene.add(m);
-      this.items.push({ mesh: m, life: 0, max: 1, vx: 0, vy: 0, vz: 0, spin: 0, grav: 9.8 });
+      this.items.push({ mesh: m, life: 0, max: 1, vx: 0, vy: 0, vz: 0, spin: 0, spin2: 0, grav: 9.8, drag: 0, grow: 0, baseScale: 1, flutter: 0, phase: 0, shape: 'box' });
     }
     this.cursor = 0;
+    // 충격파 링 풀 (채집 완료·건설·수확 순간 퍼지는 원)
+    this.rings = [];
+    const rg = new THREE.RingGeometry(0.62, 0.8, 28);
+    rg.rotateX(-Math.PI / 2);
+    this.ringGeo = rg;
+    for (let i = 0; i < 8; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      const m = new THREE.Mesh(rg, mat);
+      m.visible = false;
+      m.frustumCulled = false;
+      scene.add(m);
+      this.rings.push({ mesh: m, life: 0, max: 0.55, r0: 0.5, r1: 2.2 });
+    }
+    this.ringCursor = 0;
   }
-  getMat(color) {
-    if (!this.matCache.has(color)) this.matCache.set(color, new THREE.MeshBasicMaterial({ color }));
-    return this.matCache.get(color);
+  getMat(color, additive = false) {
+    const key = `${color}|${additive ? 1 : 0}`;
+    if (!this.matCache.has(key)) {
+      this.matCache.set(key, new THREE.MeshBasicMaterial({
+        color,
+        transparent: additive,
+        opacity: additive ? 0.95 : 1,
+        blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+        depthWrite: !additive,
+        side: THREE.DoubleSide,
+      }));
+    }
+    return this.matCache.get(key);
   }
   spawn(pos, color, n = 6, power = 3.5, opts = {}) {
+    const shape = opts.shape && this.geo[opts.shape] ? opts.shape : 'box';
+    const def = this.geoDefaults[shape];
+    const geo = this.geo[shape];
+    const additive = opts.additive ?? (shape === 'spark');
+    const mat = this.getMat(color, additive);
+    const jitter = opts.jitter ?? 0.4;
     for (let k = 0; k < n; k++) {
       const it = this.items[this.cursor];
       this.cursor = (this.cursor + 1) % this.items.length;
-      it.mesh.material = this.getMat(color);
-      it.mesh.position.set(pos.x + (Math.random() - 0.5) * 0.4, pos.y + (opts.up ?? 0.6) + Math.random() * 0.3, pos.z + (Math.random() - 0.5) * 0.4);
+      it.shape = shape;
+      it.mesh.geometry = geo;
+      it.mesh.material = mat;
+      it.mesh.position.set(
+        pos.x + (Math.random() - 0.5) * jitter,
+        pos.y + (opts.up ?? 0.6) + Math.random() * 0.3,
+        pos.z + (Math.random() - 0.5) * jitter
+      );
       const a = Math.random() * Math.PI * 2;
-      const p = power * (0.4 + Math.random() * 0.8);
-      it.vx = Math.cos(a) * p * (opts.spread ?? 1);
-      it.vz = Math.sin(a) * p * (opts.spread ?? 1);
+      const p = power * (0.4 + Math.random() * 0.8) * (opts.spread ?? 1);
+      it.vx = Math.cos(a) * p;
+      it.vz = Math.sin(a) * p;
       it.vy = (opts.upV ?? 3.2) * (0.5 + Math.random() * 0.8);
       it.grav = opts.grav ?? 10;
+      it.drag = opts.drag ?? 0;
       it.max = it.life = opts.life ?? (0.55 + Math.random() * 0.35);
-      it.spin = (Math.random() - 0.5) * 12;
-      const s = opts.size ?? (0.7 + Math.random() * 0.6);
-      it.mesh.scale.setScalar(s);
+      it.spin = (Math.random() - 0.5) * (shape === 'dust' ? 2 : 12);
+      it.spin2 = (Math.random() - 0.5) * (shape === 'dust' ? 2 : 8);
+      it.flutter = shape === 'leaf' ? 0.8 + Math.random() * 0.9 : 0;
+      it.phase = Math.random() * 6.28;
+      it.baseScale = (opts.size ?? def.size) * (shape === 'leaf' || shape === 'dust' ? 0.85 + Math.random() * 0.4 : 0.75 + Math.random() * 0.5);
+      it.grow = opts.grow ?? def.grow;
+      it.mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      it.mesh.scale.setScalar(it.baseScale);
       it.mesh.visible = true;
     }
+  }
+  ring(pos, color = 0xffe9a0, opts = {}) {
+    const r = this.rings[this.ringCursor];
+    this.ringCursor = (this.ringCursor + 1) % this.rings.length;
+    r.mesh.material.color.setHex(color);
+    r.mesh.position.set(pos.x, (pos.y ?? 0) + 0.09, pos.z);
+    r.r0 = opts.r0 ?? 0.45;
+    r.r1 = opts.r1 ?? 2.4;
+    r.max = r.life = opts.life ?? 0.55;
+    r.mesh.scale.setScalar(r.r0);
+    r.mesh.material.opacity = opts.opacity ?? 0.85;
+    r.mesh.visible = true;
+    return r;
   }
   update(dt) {
     for (const it of this.items) {
       if (it.life <= 0) continue;
       it.life -= dt;
       if (it.life <= 0) { it.mesh.visible = false; continue; }
+      if (it.drag) { const f = Math.max(0, 1 - it.drag * dt); it.vx *= f; it.vz *= f; }
       it.vy -= it.grav * dt;
-      it.mesh.position.x += it.vx * dt;
+      it.mesh.position.x += it.vx * dt + (it.flutter ? Math.sin((it.max - it.life) * 9 + it.phase) * it.flutter * dt : 0);
       it.mesh.position.y += it.vy * dt;
       it.mesh.position.z += it.vz * dt;
       it.mesh.rotation.x += it.spin * dt;
-      it.mesh.rotation.y += it.spin * 0.7 * dt;
-      const k = Math.max(0.05, it.life / it.max);
-      it.mesh.scale.setScalar(it.mesh.scale.x * 0.985);
-      if (it.mesh.position.y < -1) { it.life = 0; it.mesh.visible = false; }
+      it.mesh.rotation.y += it.spin2 * dt;
+      const k = it.life / it.max;   // 1 → 0
+      let s;
+      if (it.grow > 1) {
+        // 먼지: 서서히 커지다가 마지막에 빠르게 사그라든다
+        s = it.baseScale * (1 + (it.grow - 1) * (1 - k)) * (k < 0.3 ? k / 0.3 : 1);
+      } else {
+        s = it.baseScale * (0.25 + 0.75 * k);
+      }
+      it.mesh.scale.setScalar(Math.max(0.02, s));
+      if (it.mesh.position.y < -1.5) { it.life = 0; it.mesh.visible = false; }
     }
+    for (const r of this.rings) {
+      if (r.life <= 0) continue;
+      r.life -= dt;
+      if (r.life <= 0) { r.mesh.visible = false; r.mesh.material.opacity = 0; continue; }
+      const k = 1 - r.life / r.max;
+      const e = 1 - Math.pow(1 - k, 2.2);
+      r.mesh.scale.setScalar(r.r0 + (r.r1 - r.r0) * e);
+      r.mesh.material.opacity = 0.85 * (1 - k);
+    }
+  }
+  get stats() {
+    let active = 0;
+    for (const it of this.items) if (it.life > 0) active++;
+    let rings = 0;
+    for (const r of this.rings) if (r.life > 0) rings++;
+    return {
+      active, total: this.items.length, ringsActive: rings, ringsTotal: this.rings.length,
+      shapes: Object.keys(this.geo).length, materials: this.matCache.size,
+    };
   }
 }

@@ -175,11 +175,51 @@ export const BUILD_ORDER = ['campfire', 'shelter', 'workbench', 'collector', 'fa
 export const RECIPES = [
   { id: 'rope',     name: '밧줄',    icon: 'rope',   out: { item: 'rope' },   cost: { fiber: 3 }, needsBench: false, desc: '섬유를 꼬아 만든 튼튼한 밧줄' },
   { id: 'cloth',    name: '천',      icon: 'cloth',  out: { item: 'cloth' },  cost: { fiber: 4 }, needsBench: false, desc: '야자 섬유를 엮어 만든 천' },
-  { id: 'torch',    name: '횃불',    icon: 'torch',  out: { tool: 'torch' },  cost: { wood: 1, fiber: 2 }, needsBench: false, desc: '밤길을 밝혀 주는 횃불' },
-  { id: 'axe',      name: '돌도끼',  icon: 'axe',    out: { tool: 'axe' },    cost: { wood: 2, stone: 2, fiber: 1 }, needsBench: true, desc: '벌목·채석 속도가 2배로 빨라져요' },
-  { id: 'spear',    name: '창',      icon: 'spear',  out: { tool: 'spear' },  cost: { wood: 2, stone: 1, rope: 1 }, needsBench: true, desc: '돌을 캘 때 한 번에 더 많이 캐요' },
-  { id: 'rod',      name: '낚싯대',  icon: 'rod',    out: { tool: 'rod' },    cost: { wood: 2, rope: 2 }, needsBench: true, desc: '연못에서 물고기를 낚을 수 있어요' },
+  { id: 'torch',    name: '횃불',    icon: 'torch',  out: { tool: 'torch' },  cost: { wood: 1, fiber: 2 }, needsBench: false, desc: '밤길을 밝히고 멧돼지를 쫓아요 — 횃불을 흔들면 겁을 먹고 달아나요' },
+  { id: 'axe',      name: '돌도끼',  icon: 'axe',    out: { tool: 'axe' },    cost: { wood: 2, stone: 2, fiber: 1 }, needsBench: true, desc: '벌목 최속 — 통나무를 두 번에 베고(맨손 3번) 목재 2배 · 채석도 1.5타 · 바위·야자도 빨라져요' },
+  { id: 'spear',    name: '창',      icon: 'spear',  out: { tool: 'spear' },  cost: { wood: 2, stone: 1, rope: 1 }, needsBench: true, desc: '바위를 한 번에 돌 2개로 캐요 · 멧돼지 격퇴와 사냥에 강해요' },
+  { id: 'rod',      name: '낚싯대',  icon: 'rod',    out: { tool: 'rod' },    cost: { wood: 2, rope: 2 }, needsBench: true, desc: '연못에서 낚싯대를 던져 물고기를 낚아요' },
 ];
+
+// ─────────────────────────────────────────────────────────────
+//  V0.5 도구별 채집 속도·타격력 (장착한 도구에 따라 행동 시간·1타 진행량·획득량이 달라진다)
+//  dur: 스윙 1회에 걸리는 시간(초, 숙련도 Lv.마다 -7%) · power: 1타당 노드 진행량 · yield: 1타 획득량
+//  style: hero.js 모션 종류 (chop=도끼질, thrust=창 찌르기, reach=손 뻗어 따기, sway=흔들기, grab=잡아당기기)
+// ─────────────────────────────────────────────────────────────
+export const TOOL_WORK = {
+  log: {
+    bare:  { dur: 0.56, power: 1,   yield: 1, stamina: 4, label: '맨손',   style: 'grab' },
+    axe:   { dur: 0.34, power: 1.5, yield: 2, stamina: 3, label: '돌도끼', style: 'chop' },
+    spear: { dur: 0.50, power: 1,   yield: 1, stamina: 4, label: '창',     style: 'thrust' },
+    torch: { dur: 0.56, power: 1,   yield: 1, stamina: 4, label: '횃불',   style: 'sway' },
+    rod:   { dur: 0.56, power: 1,   yield: 1, stamina: 4, label: '낚싯대', style: 'grab' },
+  },
+  rock: {
+    bare:  { dur: 0.50, power: 1,   yield: 1, stamina: 4, label: '맨손',   style: 'grab' },
+    axe:   { dur: 0.40, power: 1.5, yield: 1, stamina: 4, label: '돌도끼', style: 'chop' },
+    spear: { dur: 0.38, power: 1,   yield: 2, stamina: 4, label: '창',     style: 'thrust' },
+    torch: { dur: 0.50, power: 1,   yield: 1, stamina: 4, label: '횃불',   style: 'sway' },
+    rod:   { dur: 0.50, power: 1,   yield: 1, stamina: 4, label: '낚싯대', style: 'grab' },
+  },
+  palm: {
+    bare:  { dur: 0.50, power: 1, leaf: 1, fiber: 0.30, stamina: 3, label: '맨손',   style: 'reach' },
+    axe:   { dur: 0.32, power: 1, leaf: 2, fiber: 0.50, stamina: 3, label: '돌도끼', style: 'chop' },
+    spear: { dur: 0.46, power: 1, leaf: 1, fiber: 0.30, stamina: 3, label: '창',     style: 'thrust' },
+    torch: { dur: 0.50, power: 1, leaf: 1, fiber: 0.30, stamina: 3, label: '횃불',   style: 'sway' },
+    rod:   { dur: 0.50, power: 1, leaf: 1, fiber: 0.30, stamina: 3, label: '낚싯대', style: 'reach' },
+  },
+  bush: {
+    bare:  { dur: 0.48, power: 1, stamina: 2, label: '맨손',   style: 'grab' },
+    axe:   { dur: 0.34, power: 1, stamina: 2, label: '돌도끼', style: 'chop' },
+    spear: { dur: 0.44, power: 1, stamina: 2, label: '창',     style: 'thrust' },
+    torch: { dur: 0.48, power: 1, stamina: 2, label: '횃불',   style: 'sway' },
+    rod:   { dur: 0.48, power: 1, stamina: 2, label: '낚싯대', style: 'grab' },
+  },
+};
+export function toolWork(kind, tool) {
+  const t = TOOL_WORK[kind] || TOOL_WORK.log;
+  return t[tool] || t.bare;
+}
 
 // 목표 체인 — 앞의 6개는 초반 안내용. 이후는 엔딩 패널(탈출·구조·낙원)로 바뀐다.
 export const GOALS = [

@@ -50,6 +50,19 @@ function sampleSky(hour) {
   return out;
 }
 
+// 부드러운 원형 파티클 텍스처 (반딧불이·빗방울용)
+let _softTex = null;
+function softTex() {
+  if (_softTex) return _softTex;
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  _softTex = new THREE.CanvasTexture(c);
+  return _softTex;
+}
+
 const GLSL_ISLAND_R = `
 float islandR(float th){
   return 19.0 + 2.6*sin(3.0*th+0.6) + 1.6*sin(5.0*th+2.1) + 1.0*sin(7.0*th+0.3);
@@ -550,6 +563,51 @@ export function createWorld(renderer, scene) {
     for (let i = 0; i < DROPS; i++) W.rain.drops.push({ x: 0, y: 0, z: 0, v: 0 });
   }
 
+  // ── V0.5 빗줄기 물보라 풀 (비 올 때 바닥에 톡톡 튀는 작은 원 — 미리 만든 풀 재사용) ──
+  W.rainSplash = null;
+  {
+    const N = 16;
+    const rg = new THREE.RingGeometry(0.5, 0.86, 10);
+    rg.rotateX(-Math.PI / 2);
+    const items = [];
+    for (let i = 0; i < N; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xd8eeff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(rg, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+      items.push({ mesh, life: 0, max: 0.32 });
+    }
+    W.rainSplash = { items, cursor: 0, geo: rg, next: 0 };
+  }
+
+  // ── V0.5 밤 반딧불이 (가산 점 2겹 — 위상이 다른 반짝임) ──
+  W.fireflies = [];
+  {
+    const mk = (n, seed) => {
+      const pos = new Float32Array(n * 3);
+      const seeds = [];
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + seed;
+        const rr = 3.2 + ((i * 37 + Math.floor(seed * 10)) % 9);
+        seeds.push({
+          ox: Math.cos(a) * rr, oz: Math.sin(a) * rr,
+          w1: 0.6 + ((i * 7) % 5) * 0.12, w2: 0.5 + ((i * 5) % 4) * 0.14,
+          ph: i * 1.7 + seed, h: 0.5 + ((i * 3) % 5) * 0.16,
+        });
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const mat = new THREE.PointsMaterial({ color: 0xd2ff62, size: 0.52, map: softTex(), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
+      const pts = new THREE.Points(g, mat);
+      pts.frustumCulled = false;
+      pts.visible = false;
+      scene.add(pts);
+      return { pts, mat, seeds, n };
+    };
+    W.fireflies.push(mk(14, 0.5), mk(14, 2.1));
+  }
+
   // ── 조명 ──
   const hemi = new THREE.HemisphereLight(0xbfe4ff, 0x8b7a58, 1.1);
   scene.add(hemi);
@@ -705,11 +763,81 @@ export function createWorld(renderer, scene) {
         }
         d.y -= d.v * dt;
         arr[i * 6] = d.x; arr[i * 6 + 1] = d.y; arr[i * 6 + 2] = d.z;
-        arr[i * 6 + 3] = d.x + 0.1; arr[i * 6 + 4] = d.y - 1.1; arr[i * 6 + 5] = d.z + 0.05;
+        // V0.5: 바람에 살짝 기운 빗줄기
+        arr[i * 6 + 3] = d.x + 0.34; arr[i * 6 + 4] = d.y - 1.1; arr[i * 6 + 5] = d.z + 0.1;
       }
       R.mesh.geometry.attributes.position.needsUpdate = true;
     }
+
+    // V0.5: 빗줄기 물보라 (비 올 때만 — 풀 16개를 돌려 쓴다)
+    {
+      const S = W.rainSplash;
+      const rainOn = W.rain.mesh.visible;
+      if (rainOn) {
+        S.next -= dt;
+        if (S.next <= 0) {
+          S.next = 0.035;
+          const it = S.items[S.cursor];
+          S.cursor = (S.cursor + 1) % S.items.length;
+          const a = Math.random() * Math.PI * 2, rr = 1.5 + Math.random() * 9;
+          const x = heroPos.x + Math.cos(a) * rr, z = heroPos.z + Math.sin(a) * rr;
+          const y = terrainHeight(x, z);
+          if (y > 0.2) {
+            it.mesh.position.set(x, y + 0.04, z);
+            it.life = it.max = 0.3 + Math.random() * 0.12;
+            it.mesh.visible = true;
+          }
+        }
+      }
+      for (const it of S.items) {
+        if (it.life <= 0) continue;
+        it.life -= dt;
+        if (it.life <= 0) { it.mesh.visible = false; it.mesh.material.opacity = 0; continue; }
+        const k = 1 - it.life / it.max;
+        it.mesh.scale.setScalar(0.15 + k * 0.9);
+        it.mesh.material.opacity = 0.55 * (1 - k);
+      }
+      if (!rainOn) for (const it of S.items) { if (it.life > 0) { it.life = 0; it.mesh.visible = false; it.mesh.material.opacity = 0; } }
+    }
+
+    // V0.5: 밤 반딧불이 — 해가 지면 풀숲 위로 형형색색(노랑초록) 점이 천천히 떠다닌다
+    {
+      const nf = W.sky.night;
+      const rainF = W.sky.weather === 'rain' ? 0.25 : 1;
+      const base = clamp((nf - 0.45) * 2.2, 0, 1) * rainF;
+      W.fireflies.forEach((f, fi) => {
+        const on = base > 0.02;
+        if (f.pts.visible !== on) f.pts.visible = on;
+        if (!on) { f.mat.opacity = 0; return; }
+        const arr = f.pts.geometry.attributes.position.array;
+        for (let i = 0; i < f.n; i++) {
+          const sd = f.seeds[i];
+          const x = heroPos.x + sd.ox + Math.sin(timeSec * sd.w1 + sd.ph) * 1.4;
+          const z = heroPos.z + sd.oz + Math.cos(timeSec * sd.w2 + sd.ph) * 1.4;
+          const y = terrainHeight(x, z) + sd.h + 0.25 + Math.sin(timeSec * 1.6 + sd.ph) * 0.3;
+          arr[i * 3] = x; arr[i * 3 + 1] = y; arr[i * 3 + 2] = z;
+        }
+        f.pts.geometry.attributes.position.needsUpdate = true;
+        f.mat.opacity = base * (0.5 + 0.45 * Math.sin(timeSec * (1.7 + fi * 0.6) + fi * 1.9));
+      });
+    }
   };
+
+  // V0.5: 환경 파티클 상태 (테스트·검증용)
+  W.envFx = () => ({
+    rain: {
+      visible: W.rain.mesh.visible,
+      drops: W.rain.DROPS,
+      splashes: W.rainSplash.items.filter(it => it.life > 0).length,
+      splashPool: W.rainSplash.items.length,
+    },
+    fireflies: {
+      visible: W.fireflies[0].pts.visible,
+      count: W.fireflies.reduce((a, f) => a + f.n, 0),
+      opacity: +Math.max(W.fireflies[0].mat.opacity, W.fireflies[1].mat.opacity).toFixed(3),
+      groups: W.fireflies.length,
+    },
+  });
 
   W.isNight = () => W.sky.night > 0.5;
   W.night = () => W.sky.night;
