@@ -195,6 +195,10 @@ export class SoundEngine {
     if (!this.ctx) return;
     // V0.5: Chrome은 pointerdown을 user activation으로 보지 않을 때가 있어, 효과음 재생 직전에도 resume을 확인한다
     if (this.ctx.state !== 'running') this.resume();
+    // V0.7: 효과음 호출 기록 (테스트·검증용)
+    this.lastPlay = name;
+    if (!this.playLog) this.playLog = {};
+    this.playLog[name] = (this.playLog[name] || 0) + 1;
     switch (name) {
       case 'chop':
         this.noise(0.12, 'bandpass', 1050, 0.62, 520, 0, 1.2);
@@ -317,6 +321,54 @@ export class SoundEngine {
       case 'rustle':
         // 나뭇잎·덤불 바스락
         this.noise(0.14, 'highpass', 2400, 0.18, 1200, 0, 0.8);
+        break;
+      // ── V0.7 건물 회전·철거·업그레이드 · 탐험(동굴·난파선) · PC 조작 효과음 ──
+      case 'rotate':
+        // 90도 톡 — 짧은 톱니 래칫 두 번
+        this.tone(540, 'square', 0.045, 0.12, 470);
+        this.noise(0.04, 'bandpass', 1900, 0.16, 900, 0, 2);
+        this.tone(620, 'square', 0.04, 0.09, 560, 0.055);
+        break;
+      case 'demolish':
+        // 철거 — 나무가 부서지고 돌이 쏟아지는 소리
+        this.noise(0.5, 'lowpass', 900, 0.55, 160, 0, 0.9);
+        this.tone(110, 'sine', 0.45, 0.42, 42);
+        this.noise(0.14, 'bandpass', 1200, 0.3, 500, 0.08, 1.2);
+        this.noise(0.16, 'bandpass', 800, 0.26, 300, 0.22, 1.1);
+        break;
+      case 'upgrade':
+        // 업그레이드 — 망치질 두 번 후 반짝이는 상승 아르페지오
+        this.tone(220, 'sine', 0.08, 0.45, 90);
+        this.noise(0.05, 'bandpass', 1500, 0.3, 700, 0, 1.8);
+        this.tone(240, 'sine', 0.08, 0.45, 100, 0.16);
+        this.noise(0.05, 'bandpass', 1600, 0.3, 800, 0.16, 1.8);
+        [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 'triangle', 0.2, 0.26, null, 0.34 + i * 0.08));
+        break;
+      case 'cave':
+        // 동굴 탐색 — 낮은 울림 + 동굴 메아리 물방울
+        this.noise(0.8, 'lowpass', 260, 0.42, 90, 0, 1.1);
+        this.tone(72, 'sine', 0.7, 0.3, 42);
+        this.tone(1300, 'sine', 0.09, 0.16, 900, 0.12);
+        this.tone(1300, 'sine', 0.07, 0.07, 900, 0.26);
+        this.tone(980, 'sine', 0.09, 0.14, 700, 0.46);
+        this.tone(980, 'sine', 0.06, 0.06, 700, 0.6);
+        break;
+      case 'bat':
+        // 박쥐 떼 — 빠르게 펄럭이는 날갯짓 + 높은 울음
+        for (let i = 0; i < 5; i++) this.noise(0.06, 'bandpass', 3200, 0.2, 2200, i * 0.07, 2.5);
+        this.tone(1900, 'sine', 0.07, 0.12, 2600);
+        this.tone(2400, 'sine', 0.06, 0.1, 1700, 0.11);
+        break;
+      case 'wreck':
+        // 난파선 탐색 — 삐걱이는 목재 + 파도 물결
+        this.tone(170, 'sawtooth', 0.5, 0.16, 85, 0, 0.6);
+        this.noise(0.4, 'bandpass', 520, 0.28, 260, 0, 1.6);
+        this.noise(0.35, 'lowpass', 1200, 0.26, 300, 0.3, 0.8);
+        break;
+      case 'treasure':
+        // 지도 단서 보물 발견 — 밝은 팡파르
+        [659, 880, 1046, 1318].forEach((f, i) => this.tone(f, 'triangle', 0.22, 0.26, null, i * 0.09));
+        this.noise(0.3, 'highpass', 4200, 0.14, 2400, 0.36, 0.7);
         break;
       default: break;
     }

@@ -110,7 +110,7 @@ async function runDesktop() {
 
   // ── 버전 · V0.4.1 가드 ──
   R.version.app = await ev(page, () => __island.version);
-  ok('version is 0.5.0 or later (V0.6 builds on V0.5)', /^0\.(5|6)\.\d+$/.test(R.version.app), R.version.app);
+  ok('version is 0.5.0 or later (V0.6/V0.7 build on V0.5)', /^0\.(5|6|7)\.\d+$/.test(R.version.app), R.version.app);
   const wordHits = [];
   const scan = async (where) => {
     const t = await ev(page, () => document.getElementById('app').innerText + ' ' + [...document.querySelectorAll('.toast')].map(x => x.textContent).join(' '));
@@ -468,7 +468,7 @@ async function runDesktop() {
   await ev(page, () => { __island.setHour(10.0); __island.setWeather('sunny'); __island.teleport(4.0, 9.0); });
   await page.waitForTimeout(700);
   await page.mouse.move(640, 430);
-  await page.mouse.down(); await page.mouse.move(240, 430, { steps: 14 }); await page.mouse.up();   // 주인공 오른손(도구)이 보이는 각도로 카메라 회전
+  await page.mouse.down({ button: 'right' }); await page.mouse.move(240, 430, { steps: 14 }); await page.mouse.up({ button: 'right' });   // V0.7: 우클릭 드래그로 카메라 회전 (주인공 오른손 도구가 보이는 각도)
   await page.mouse.wheel(0, -5000);
   await page.waitForTimeout(1200);
   const camD = await ev(page, () => +__island.camDist.toFixed(2));
@@ -563,7 +563,7 @@ async function runMobile() {
   const touch = async (type, x, y) => client.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
 
   M.version = await ev(page, () => __island.version);
-  ok('mobile version 0.5.0 or later', /^0\.(5|6)\.\d+$/.test(M.version), M.version);
+  ok('mobile version 0.5.0 or later', /^0\.(5|6|7)\.\d+$/.test(M.version), M.version);
   M.look = await ev(page, () => __island.heroLook);
   ok('mobile starts castaway & empty-handed', M.look.outfit === 'castaway' && M.look.heldTools.length === 0, M.look);
   M.fpsFresh = await ev(page, () => new Promise(res => { let n = 0; const t0 = performance.now(); (function f() { n++; performance.now() - t0 < 2000 ? requestAnimationFrame(f) : res(Math.round(n / 2)); })(); }));

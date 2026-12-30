@@ -271,7 +271,7 @@ async function runDesktop() {
   ok('"내 주변" clears anchor and returns to valid follow', !!D.afterFollow && D.afterFollow.anchored === false && D.afterFollow.valid === true, D.afterFollow);
   // 카메라를 돌려도 미리보기가 튀지 않는다 (시작 시점 카메라 방향 고정)
   const azBefore = await ev(page, () => +__island.camAzimuth.toFixed(3));
-  await page.mouse.move(640, 420); await page.mouse.down(); await page.mouse.move(840, 420, { steps: 10 }); await page.mouse.up();
+  await page.mouse.move(640, 420); await page.mouse.down({ button: 'right' }); await page.mouse.move(840, 420, { steps: 10 }); await page.mouse.up({ button: 'right' });   // V0.7: 카메라 회전은 우클릭 드래그
   await page.waitForTimeout(600);
   D.afterOrbit = await ev(page, () => ({ placing: __island.placing, az: +__island.camAzimuth.toFixed(3) }));
   ok('camera actually rotated during placement', Math.abs(D.afterOrbit.az - azBefore) > 0.05, [azBefore, D.afterOrbit.az]);

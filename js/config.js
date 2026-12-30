@@ -2,8 +2,9 @@
 //  무인도에서 살아남기 · 공용 설정 / 지형 수학 / 아이템 / 건물 / 목표
 // ─────────────────────────────────────────────────────────────
 
+export const VERSION = '0.7.0';
 export const SAVE_KEY = 'survival_island_3d_save_v2';
-export const SCHEMA_VERSION = 3;   // V0.6: schemaVersion 도입 (1=구세이브, 2=식수 분리, 3=난이도·품질·수면/배탈)
+export const SCHEMA_VERSION = 3;   // V0.6: schemaVersion 도입 (1=구세이브, 2=식수 분리, 3=난이도·품질·수면/배탈) — V0.7도 3 유지(새 필드는 기본값으로 채움)
 export const DAY_SECONDS = 420; // 하루(24시간) = 실제 7분 (1게임시간 = 17.5초)
 
 // ─────────────────────────────────────────────────────────────
@@ -145,6 +146,9 @@ export const ITEM_META = {
   bamboo:     { name: '대나무', icon: 'bamboo' },
   meat:       { name: '멧돼지 고기', icon: 'meat' }, // 날고기 — 모닥불에 구워야 해요
   cookedMeat: { name: '구운 고기',  icon: 'cookedMeat', food: { hunger: 52, health: 16, sanity: 8, stamina: 20 } },
+  // V0.7 탐험 희귀 재료 — 동굴(광석) · 난파선(지도 단서)
+  ore:        { name: '광석',     icon: 'gem', desc: '동굴 암벽에서 캐낸 반짝이는 광석 — 깊이 들어갈수록 많이 나와요' },
+  clue:       { name: '지도 단서', icon: 'map', desc: '난파선에서 찾은 낡은 지도 조각 — 3개를 모으면 숨겨진 보물이 열려요' },
 };
 
 export const BUILDINGS = {
@@ -153,12 +157,23 @@ export const BUILDINGS = {
     desc: '불을 밝혀 체온을 지키고 생선을 구울 수 있어요',
     cost: { wood: 5, stone: 4 },
     action: '불 피우기 / 요리',
+    // V0.7 Lv.2 업그레이드 — 외형(돌 화덕 + 가마솥)과 효율이 달라진다
+    upgrade: {
+      name: '화덕', icon: 'fire', cost: { wood: 4, stone: 6 },
+      desc: '요리 1개가 2개로! 불빛 범위와 체온·정신력 회복이 커져요',
+      effect: '요리 +1(재료 1 → 완성 2) · 불 주변 체온·정신력 회복 ↑ · 불빛 범위 ↑',
+    },
   },
   shelter: {
     name: '야자수 쉘터', icon: 'shelter', radius: 2.4,
     desc: '밤에 푹 자고 체력을 회복할 수 있는 잠자리',
     cost: { wood: 12, leaf: 8, rope: 3 },
     action: '쉬기 / 잠들기',
+    upgrade: {
+      name: '견고한 오두막', icon: 'house', cost: { wood: 14, rope: 4, cloth: 3 },
+      desc: '통나무 벽과 판자 지붕을 올린 오두막 — 잠과 휴식 회복이 커져요',
+      effect: '휴식 스태미나 +28 → +38 · 잠 회복 체력 +40% · 정신력 회복 ↑',
+    },
   },
   workbench: {
     name: '작업대', icon: 'workbench', radius: 1.8,
@@ -171,6 +186,11 @@ export const BUILDINGS = {
     desc: '매일 아침 깨끗한 빗물(정수된 물)을 모아 두는 수집기',
     cost: { wood: 6, leaf: 4, cloth: 1 },
     action: '물 받기',
+    upgrade: {
+      name: '대형 정수 수집기', icon: 'collector', cost: { wood: 8, stone: 3, cloth: 2 },
+      desc: '모래·숯 여과탑을 세운 대형 수집기 — 저장량 5, 아침마다 2통(비 오면 3통)',
+      effect: '저장 용량 3 → 5 · 매일 아침 +1 → +2 (스콜 +3)',
+    },
   },
   farm: {
     name: '텃밭', icon: 'farm', radius: 1.9,
@@ -178,6 +198,11 @@ export const BUILDINGS = {
     cost: { wood: 4, leaf: 4, fiber: 4 },
     action: '수확 (매일 아침)',
     unlockStage: 1,
+    upgrade: {
+      name: '풍요로운 텃밭', icon: 'farm', cost: { wood: 6, fiber: 6, rope: 2 },
+      desc: '두둑과 울타리를 넓힌 텃밭 — 아침마다 열매가 두 배로 열려요',
+      effect: '매일 아침 수확 열매 +2 → +4',
+    },
   },
   beacon: {
     name: '봉화대', icon: 'beacon', radius: 2.0,
@@ -201,6 +226,40 @@ export const BUILDINGS = {
 };
 
 export const BUILD_ORDER = ['campfire', 'shelter', 'workbench', 'collector', 'farm', 'beacon', 'raft'];
+
+// ─────────────────────────────────────────────────────────────
+//  V0.7 건물 레벨 · 철거 환급 (50%) · 탐험 랜드마크 (동굴 · 난파선)
+// ─────────────────────────────────────────────────────────────
+export function buildingLevel(entry) {
+  return entry && BUILDINGS[entry.type] && BUILDINGS[entry.type].upgrade && Number(entry.level) >= 2 ? 2 : 1;
+}
+export function buildingName(entry) {
+  const def = BUILDINGS[entry.type];
+  if (!def) return '';
+  return buildingLevel(entry) >= 2 && def.upgrade ? def.upgrade.name : def.name;
+}
+// 지금까지 들인 재료(1단계 + 업그레이드)의 50%를 내림해서 돌려준다
+export function buildingRefund(entry) {
+  const def = BUILDINGS[entry.type];
+  if (!def || !def.cost) return {};
+  const total = {};
+  const add = c => { for (const [k, v] of Object.entries(c || {})) total[k] = (total[k] || 0) + v; };
+  add(def.cost);
+  if (buildingLevel(entry) >= 2 && def.upgrade) add(def.upgrade.cost);
+  const out = {};
+  for (const [k, v] of Object.entries(total)) {
+    const r = Math.floor(v * 0.5);
+    if (r > 0) out[k] = r;
+  }
+  return out;
+}
+
+// 섬 탐험 랜드마크 — 동굴(북쪽 폭포 절벽 아래) · 난파선(남동쪽 해변 끝)
+export const LANDMARKS = {
+  cave:  { id: 'cave',  kind: 'cave',  name: '동굴',   icon: 'cave',  x: -5.7,  z: -10.2, r: 4.0, radius: 3.2, anchorY: 4.4, explore: { stamina: 14, torchStamina: 8 } },
+  wreck: { id: 'wreck', kind: 'wreck', name: '난파선', icon: 'wreck', x: 12.62, z: 12.62, r: 4.4, radius: 4.2, anchorY: 3.2, explore: { stamina: 12, torchStamina: 7 } },
+};
+export const LANDMARK_ORDER = ['cave', 'wreck'];
 
 // 제작 레시피
 export const RECIPES = [
@@ -570,7 +629,9 @@ export function newState() {
     weather: 'sunny',
     stats: { health: 100, hunger: 82, thirst: 74, stamina: 100, warmth: 78, sanity: 86 },
     // V0.4 밸런스: 시작 자원을 줄였다 (열매 1 · 야자 1 · 물 0) — 생존 압박을 위해
-    inv: { wood: 0, stone: 0, leaf: 0, fiber: 0, rope: 0, cloth: 0, berry: 1, coconut: 1, fish: 0, cookedFish: 0, canned: 0, water: 0, purifiedWater: 0, bamboo: 0, meat: 0, cookedMeat: 0 },
+    inv: { wood: 0, stone: 0, leaf: 0, fiber: 0, rope: 0, cloth: 0, berry: 1, coconut: 1, fish: 0, cookedFish: 0, canned: 0, water: 0, purifiedWater: 0, bamboo: 0, meat: 0, cookedMeat: 0, ore: 0, clue: 0 },
+    // V0.7 탐험 기록 — 랜드마크 하루 1회 탐색 · 지도 단서 보물
+    explore: { cave: { lastDay: 0, visits: 0 }, wreck: { lastDay: 0, visits: 0 }, treasureFound: 0 },
     schemaVersion: SCHEMA_VERSION,
     // ── V0.6 (기존 V0.5 세이브에는 없음 → 기본값으로 채워진다) ──
     difficulty: 'normal',
@@ -677,7 +738,22 @@ export function sanitizeState(s) {
     // 오늘(DAY)의 이벤트만 유효 — 다른 날의 기록은 정리한다
     if (out.dailyEvent && out.dailyEvent.day !== normDay) out.dailyEvent = null;
     if (!Array.isArray(out.buildings)) out.buildings = [];
-    out.buildings = out.buildings.filter(b => b && BUILDINGS[b.type]);
+    out.buildings = out.buildings.filter(b => b && BUILDINGS[b.type]).map(b => {
+      const e = { ...b };
+      e.x = Number.isFinite(Number(e.x)) ? Number(e.x) : 0;
+      e.z = Number.isFinite(Number(e.z)) ? Number(e.z) : 0;
+      e.rot = Number.isFinite(Number(e.rot)) ? Number(e.rot) : 0;
+      const def = BUILDINGS[e.type];
+      e.level = (def.upgrade && String(e.level) === '2') ? 2 : 1;   // V0.7: 업그레이드 레벨 (구세이브는 1)
+      return e;
+    });
+    // V0.7: 탐험 상태 정상화 (구세이브는 기본값)
+    const ex = (s.explore && typeof s.explore === 'object') ? s.explore : {};
+    const exPart = k => {
+      const p = (ex[k] && typeof ex[k] === 'object') ? ex[k] : {};
+      return { lastDay: Math.max(0, Math.floor(Number(p.lastDay) || 0)), visits: Math.max(0, Math.floor(Number(p.visits) || 0)) };
+    };
+    out.explore = { cave: exPart('cave'), wreck: exPart('wreck'), treasureFound: Math.max(0, Math.floor(Number(ex.treasureFound) || 0)) };
     out.day = Math.max(1, Math.floor(out.day || 1));
     out.hour = clamp(Number(out.hour) || 7, 0, 24);
     out.stage = clamp(Math.floor(Number(out.stage) || 0), 0, STAGES.length - 1);
@@ -752,6 +828,7 @@ export function validateImport(text) {
     for (const b of raw.buildings) {
       if (!b || typeof b !== 'object' || !BUILDINGS[b.type]) return bad('알 수 없는 건물이 들어 있어요');
       if (!Number.isFinite(Number(b.x)) || !Number.isFinite(Number(b.z))) return bad('건물 위치가 올바르지 않아요');
+      if (b.level !== undefined && ![1, 2].includes(Number(b.level))) return bad('건물 레벨(level)이 올바르지 않아요');
     }
   }
   const st = sanitizeState(raw);

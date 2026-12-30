@@ -7,7 +7,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import * as CFG from './config.js';
 import { createWorld } from './world.js';
 import { createHero } from './hero.js';
-import { makePalm, makeLog, makeRock, makeBush, makeDrift, makeBuilding, makeBoar, ParticlePool } from './props.js';
+import { makePalm, makeLog, makeRock, makeBush, makeDrift, makeBuilding, makeBoar, makeCave, makeShipwreck, ParticlePool } from './props.js';
 import { SoundEngine } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -74,6 +74,7 @@ const fxCounters = {
   nodeHit: { log: 0, rock: 0, palm: 0, bush: 0 },
   nodeDone: { log: 0, rock: 0, palm: 0, bush: 0 },
   buildDust: 0, buildSparkle: 0, harvest: 0, collectorDraw: 0, collectorFill: 0, farmInspect: 0, cast: 0,
+  rotate: 0, upgrade: 0, demolish: 0, caveExplore: 0, wreckExplore: 0, treasure: 0,
 };
 let lastFx = null;
 const noteFx = (o) => { lastFx = { ...o, at: +timeSec.toFixed(2) }; };
@@ -88,6 +89,9 @@ controls.minDistance = 9;
 controls.maxDistance = 42;
 controls.minPolarAngle = 0.30;
 controls.maxPolarAngle = 1.36;
+// V0.7 PC 마우스 역할 분리 — 좌클릭은 이동·채집, 우클릭(또는 가운데) 드래그가 카메라 회전
+// 터치(controls.touches)는 기존 1손가락 회전 · 2손가락 줌 유지
+controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.ROTATE };
 
 // ─────────────────────────────────────────────────────────────
 //  게임 상태
@@ -126,6 +130,15 @@ scene.add(nodeRoot);
 const buildings = [];
 let drift = null;
 let boar = null;
+// V0.7 PC 좌클릭 이동·자동 상호작용 · 호버 · 카메라 Q/E 회전
+let moveTarget = null;       // { x, z } 바닥 클릭 이동 목적지
+let autoAction = null;       // { kind, ref, x, z, expire, stuck }
+let moveMarker = null;       // 3D 도착지 마커 (작은 링 + 핀)
+let hoverPick = null;        // { kind, ... } 마우스 호버 중인 상호작용 대상
+let hoverDirty = false;
+let mouseNdc = null;         // { x, y, cx, cy } 마지막 마우스 위치
+let clickStuckT = 0;
+let touchUi = false;
 
 function addNode(type, x, z, seed) {
   const baseY = CFG.terrainHeight(x, z);
@@ -277,16 +290,19 @@ const pondTag = makeTag('연못 · 물 마시기', 'water');
 pondTag.querySelector('.t-sub').textContent = '';
 const seaTag = makeTag('바닷가 · 낚싯자리', 'rod');
 
+// V0.7 건물 런타임 — 레벨(1/2)에 따라 다른 3D 모델, 업그레이드/철거 시 모델 교체
 function addBuildingRuntime(entry, animate = true) {
   const type = entry.type;
   const def = CFG.BUILDINGS[type];
-  const group = makeBuilding(type);
+  const level = CFG.buildingLevel(entry);
+  entry.level = level;
+  const group = makeBuilding(type, level);
   const gy = type === 'raft' ? 0.0 : CFG.terrainHeight(entry.x, entry.z);
   group.position.set(entry.x, gy, entry.z);
   group.rotation.y = entry.rot || 0;
   scene.add(group);
   const b = {
-    entry, type, x: entry.x, z: entry.z, rot: entry.rot || 0,
+    entry, type, x: entry.x, z: entry.z, rot: entry.rot || 0, level,
     group, def, update: group.userData.update || null, animT: animate ? 0 : 9, fxDone: !animate, tagEl: null, baseY: gy,
   };
   if (type === 'raft') {
@@ -304,14 +320,38 @@ function addBuildingRuntime(entry, animate = true) {
   if (type === 'beacon') {
     group.userData.setLit && group.userData.setLit(!!entry.lit);
   }
-  b.tagEl = makeTag(def.name, def.icon);
+  b.tagEl = makeTag(CFG.buildingName(entry), level >= 2 && def.upgrade ? def.upgrade.icon : def.icon);
   buildings.push(b);
   return b;
 }
 
 function syncCollector(b) { b.group.userData.setWater(b.entry.charge || 0); }
+const collectorCap = b => (b.level >= 2 ? 5 : 3);
 
 for (const entry of state.buildings) addBuildingRuntime(entry, false);
+
+// ─────────────────────────────────────────────────────────────
+//  V0.7 탐험 랜드마크 — 동굴 · 난파선 (고정 좌표, 런타임 오브젝트)
+// ─────────────────────────────────────────────────────────────
+const landmarks = {};
+function spawnLandmarks() {
+  for (const key of CFG.LANDMARK_ORDER) {
+    const def = CFG.LANDMARKS[key];
+    const group = key === 'cave' ? makeCave() : makeShipwreck();
+    const gy = CFG.terrainHeight(def.x, def.z);
+    if (key === 'wreck') {
+      group.position.set(def.x, Math.max(gy, 0.05) - 0.15, def.z);
+      group.rotation.y = 2.35;
+    } else {
+      group.position.set(def.x, gy, def.z);
+      group.rotation.y = 0.18;   // 입구가 남쪽(캠프 방향)을 향한다
+    }
+    scene.add(group);
+    const tagEl = makeTag(def.name + ' · 탐색', def.icon);
+    landmarks[key] = { key, def, group, x: def.x, z: def.z, y: gy, r: def.r, update: group.userData.update || null, tagEl, subEl: tagEl.querySelector('.t-sub') };
+  }
+}
+spawnLandmarks();
 
 // ─────────────────────────────────────────────────────────────
 //  표류물
@@ -364,6 +404,7 @@ function ensureAudio() {
 
 const joyBase = $('joy-base'), joyKnob = $('joy-knob');
 function joyUpdate(e) {
+  if (Math.hypot(joyX, joyY) < 0.01) cancelClickOrder();   // V0.7: 조이스틱을 움직이면 클릭 이동 취소
   const r = joyBase.getBoundingClientRect();
   const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   let dx = e.clientX - cx, dy = e.clientY - cy;
@@ -391,8 +432,11 @@ window.addEventListener('keydown', e => {
   if (e.repeat) return;
   ensureAudio();
   keys.add(e.code);
-  if (e.code === 'Space' || e.code === 'KeyE') { performAction(); }
-  else if (e.code === 'Escape') { if (modalOpen) closeModal(); else if (placing) cancelPlacing(); }
+  // V0.7: 수동 이동(WASD/방향키)을 누르면 클릭 이동·자동 상호작용을 즉시 취소
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) cancelClickOrder();
+  if (e.code === 'Space') { performAction(); }
+  else if (e.code === 'KeyR') { if (placing) rotatePlacing(); }
+  else if (e.code === 'Escape') { if (modalOpen) closeModal(); else if (placing) cancelPlacing(); else cancelClickOrder(); }
   else if (/^Digit[1-8]$/.test(e.code)) useHotbar(Number(e.code.slice(5)) - 1);
 });
 window.addEventListener('keyup', e => keys.delete(e.code));
@@ -552,7 +596,9 @@ function rollContamination(source) {
   return false;
 }
 function boilWater() {
-  if (!buildingNear('campfire', 4.8)) { toast('모닥불 가까이에서 물을 끓일 수 있어요', 'warn'); audio.play('error'); return false; }
+  const fb = nearestBuildingOfType('campfire', 8);
+  const fr = fb ? ((fb.level || 1) >= 2 ? 6.4 : 4.8) : 4.8;
+  if (!fb || dist2(heroX, heroZ, fb.x, fb.z) > fr) { toast('모닥불 가까이에서 물을 끓일 수 있어요', 'warn'); audio.play('error'); return false; }
   if ((state.inv.water || 0) <= 0) { toast('끓일 물이 없어요 — 연못에서 물을 떠 오세요', 'warn'); audio.play('error'); return false; }
   state.inv.water--;
   gain('purifiedWater', 1, true);
@@ -653,6 +699,12 @@ function computeTarget() {
     const d = dist2(heroX, heroZ, drift.x, drift.z);
     if (d < 3.6) pick(20 + d / 3.6, { kind: 'drift', x: drift.x, z: drift.z, y: 0.1 });
   }
+  // V0.7 탐험 랜드마크 — 동굴 · 난파선
+  for (const key of CFG.LANDMARK_ORDER) {
+    const lm = landmarks[key];
+    const d = dist2(heroX, heroZ, lm.x, lm.z);
+    if (d < lm.r) pick(18 + d / lm.r, { kind: lm.key, lm, x: lm.x, z: lm.z, y: lm.y });
+  }
   for (const n of nodes) {
     if (!n.active) continue;
     const d = dist2(heroX, heroZ, n.x, n.z);
@@ -675,6 +727,13 @@ function describeTarget(t) {
       : { icon: 'water', verb: '물 마시기', label: '연못 · 물' };
   }
   if (t.kind === 'sea') return { icon: 'rod', verb: '낚시하기 (바닷가)', label: '바닷가' };
+  if (t.kind === 'cave' || t.kind === 'wreck') {
+    const key = t.kind, lm = landmarks[key];
+    const ex = lm.def.explore;
+    const torch = state.equipped === 'torch';
+    if (exploredToday(key)) return { icon: lm.def.icon, verb: '오늘은 탐색했어요 (내일 다시)', label: lm.def.name };
+    return { icon: torch ? 'torch' : lm.def.icon, verb: `${lm.def.name} 탐색 · 스태미나 ${torch ? ex.torchStamina : ex.stamina}${torch ? ' · 횃불 보너스' : ''}`, label: lm.def.name };
+  }
   if (t.kind === 'drift') return { icon: 'map', verb: '표류물 열기', label: drift.name };
   if (t.kind === 'boar') {
     if (state.equipped === 'spear') return { icon: 'spear', verb: '창으로 멧돼지 격퇴!', label: '멧돼지' };
@@ -696,20 +755,22 @@ function describeTarget(t) {
   }
   if (t.kind === 'building') {
     const b = t.b;
-    if (b.type === 'campfire') return { icon: 'fire', verb: (state.inv.meat || 0) > 0 ? '멧돼지 고기 굽기' : state.inv.fish > 0 ? '생선 굽기' : (state.inv.water || 0) > 0 ? '물 끓이기 (물 → 정수된 물)' : '불멍 · 체온 회복', label: '모닥불' };
-    if (b.type === 'shelter') return { icon: 'shelter', verb: '쉬기 / 잠들기', label: '야자수 쉘터' };
-    if (b.type === 'workbench') return { icon: 'hammer', verb: '제작하기', label: '작업대' };
-    if (b.type === 'collector') return { icon: 'collector', verb: `물 받기 (모인 물 ${b.entry.charge || 0}/3)`, label: '빗물 수집기' };
-    if (b.type === 'farm') return { icon: 'farm', verb: '텃밭 살펴보기', label: '텃밭' };
+    const lv = b.level || 1;
+    const nm = CFG.buildingName(b.entry);
+    if (b.type === 'campfire') return { icon: 'fire', verb: (state.inv.meat || 0) > 0 ? '멧돼지 고기 굽기' : state.inv.fish > 0 ? '생선 굽기' : (state.inv.water || 0) > 0 ? '물 끓이기 (물 → 정수된 물)' : (lv >= 2 ? '화덕 불멍 · 체온 회복' : '불멍 · 체온 회복'), label: nm };
+    if (b.type === 'shelter') return { icon: lv >= 2 ? 'house' : 'shelter', verb: '쉬기 / 잠들기', label: nm };
+    if (b.type === 'workbench') return { icon: 'hammer', verb: '제작하기', label: nm };
+    if (b.type === 'collector') return { icon: 'collector', verb: `물 받기 (모인 물 ${b.entry.charge || 0}/${collectorCap(b)})`, label: nm };
+    if (b.type === 'farm') return { icon: 'farm', verb: lv >= 2 ? '풍요로운 텃밭 살펴보기' : '텃밭 살펴보기', label: nm };
     if (b.type === 'beacon') {
-      if (state.rescueShip) return { icon: 'ship', verb: '구조선에 응답하기!', label: '봉화대' };
-      if (b.entry.lit) return { icon: 'beacon', verb: '봉화가 타오르고 있어요', label: '봉화대' };
-      return { icon: 'beacon', verb: '봉화 피우기 (밤)', label: '봉화대' };
+      if (state.rescueShip) return { icon: 'ship', verb: '구조선에 응답하기!', label: nm };
+      if (b.entry.lit) return { icon: 'beacon', verb: '봉화가 타오르고 있어요', label: nm };
+      return { icon: 'beacon', verb: '봉화 피우기 (밤)', label: nm };
     }
     if (b.type === 'raft') {
       return b.entry.stage >= 3
-        ? { icon: 'raft', verb: '뗏목 타고 탈출하기!', label: '탈출 뗏목' }
-        : { icon: 'raft', verb: `뗏목 건조 (${b.entry.stage}/3단계)`, label: '탈출 뗏목' };
+        ? { icon: 'raft', verb: '뗏목 타고 탈출하기!', label: nm }
+        : { icon: 'raft', verb: `뗏목 건조 (${b.entry.stage}/3단계)`, label: nm };
     }
   }
   return null;
@@ -732,6 +793,10 @@ function placementIssue(type, x, z) {
   if (dist2(x, z, CFG.START.x, CFG.START.z) < 2.0) return '시작 지점이에요';
   if (dist2(x, z, CFG.DOCK.shore.x, CFG.DOCK.shore.z) < 4.2) return '부두 근처예요';
   if (dist2(x, z, CFG.POND.x, CFG.POND.z) < CFG.POND.r + def.radius * 0.6 + 0.8) return '연못과 너무 가까워요';
+  for (const key of CFG.LANDMARK_ORDER) {
+    const lm = landmarks[key];
+    if (dist2(x, z, lm.x, lm.z) < def.radius * 0.8 + lm.def.radius * 0.8 + 0.3) return lm.def.name + ' 근처예요';
+  }
   for (const b of buildings) if (dist2(x, z, b.x, b.z) < def.radius * 0.8 + b.def.radius * 0.8 + 0.1) return '다른 건물과 겹쳐요';
   for (const n of nodes) {
     if ((n.type === 'log' || n.type === 'rock') && !n.active) continue;
@@ -765,6 +830,7 @@ function findGhostSpot(type, fwd) {
 
 function startPlacing(type) {
   closeModal();
+  cancelClickOrder();   // V0.7: 배치 중에는 클릭 이동/자동 상호작용을 멈춘다
   const def = CFG.BUILDINGS[type];
   const ghost = makeBuilding(type);
   const ghostMats = [];
@@ -781,9 +847,20 @@ function startPlacing(type) {
   rg.rotateX(-Math.PI / 2);
   const ring = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: 0x7dff7d, transparent: true, opacity: 0.9, depthWrite: false }));
   scene.add(ring);
-  placing = { type, def, ghost, ghostMats, ring, valid: false, x: 0, z: 0, rot: 0, issue: null, fwd: { x: camDir.x, z: camDir.z }, anchor: null };
+  placing = { type, def, ghost, ghostMats, ring, valid: false, x: 0, z: 0, rot: 0, rotSteps: 0, rotOffset: 0, issue: null, fwd: { x: camDir.x, z: camDir.z }, anchor: null };
   $('place-bar').classList.remove('hidden');
   audio.play('click');
+}
+
+// V0.7: 배치 미리보기 90도 회전 (R 키 · 모바일 회전 버튼)
+function rotatePlacing() {
+  if (!placing) return false;
+  placing.rotSteps = (placing.rotSteps + 1) % 4;
+  placing.rotOffset = placing.rotSteps * Math.PI / 2;
+  audio.play('rotate');
+  fxCounters.rotate = (fxCounters.rotate || 0) + 1;
+  noteFx({ kind: 'rotate', steps: placing.rotSteps });
+  return true;
 }
 
 function updatePlacing(dt) {
@@ -794,10 +871,10 @@ function updatePlacing(dt) {
   const gy = CFG.terrainHeight(gx, gz);
   const issue = placementIssue(placing.type, gx, gz);
   const valid = !issue;
-  placing.x = gx; placing.z = gz; placing.rot = camAzimuth; placing.valid = valid; placing.issue = issue;
+  placing.x = gx; placing.z = gz; placing.rot = camAzimuth + placing.rotOffset; placing.valid = valid; placing.issue = issue;
   // 고스트는 살짝 위아래로 떠 있고, 유효하면 초록·불가하면 빨간 빛을 낸다
   placing.ghost.position.set(gx, gy + Math.sin(timeSec * 3) * 0.04 + 0.06, gz);
-  placing.ghost.rotation.y = camAzimuth;
+  placing.ghost.rotation.y = placing.rot;
   for (const m of placing.ghostMats) {
     m.emissive.setHex(valid ? 0x2f8a2f : 0xa02a1a);
     m.emissiveIntensity = valid ? 0.55 : 0.75;
@@ -850,10 +927,104 @@ function tryPlaceConfirm() {
   noteFx({ kind: 'buildDust', type });
   audio.play('build');
   state.statsLife.built++;
-  toast(`${def.name} 완성! 🔨`, 'good');
+  toast(`${CFG.buildingName(entry)} 완성! 🔨`, 'good');
   updateGoalCard();
   checkGoals();
   save();
+}
+
+// ─────────────────────────────────────────────────────────────
+//  V0.7 건물 관리 — Lv.2 업그레이드 · 철거(자원 50% 회수)
+// ─────────────────────────────────────────────────────────────
+function replaceBuildingGroup(b, entry, animate = true) {
+  const def = CFG.BUILDINGS[b.type];
+  const level = CFG.buildingLevel(entry);
+  // 기존 모델 제거
+  scene.remove(b.group);
+  b.group.traverse(o => { if (o.isMesh) { o.geometry.dispose?.(); } });   // 지오메트리 정리 (머티리얼은 공유 캐시라 그대로 둠)
+  const group = makeBuilding(b.type, level);
+  group.position.set(entry.x, b.baseY, entry.z);
+  group.rotation.y = entry.rot || 0;
+  scene.add(group);
+  b.group = group; b.def = def; b.level = level; b.update = group.userData.update || null;
+  b.animT = animate ? 0 : 9; b.fxDone = !animate;
+  if (b.type === 'raft') group.userData.setStage(entry.stage || 1);
+  if (b.type === 'collector') group.userData.setWater(entry.charge || 0);
+  if (b.type === 'farm') group.userData.setRuined && group.userData.setRuined((entry.ruinedDay || 0) === state.day);
+  if (b.type === 'beacon') group.userData.setLit && group.userData.setLit(!!entry.lit);
+  // 태그 이름·아이콘 갱신
+  if (b.tagEl) {
+    const ic = level >= 2 && def.upgrade ? def.upgrade.icon : def.icon;
+    b.tagEl.innerHTML = `${icon(ic)}<span>${CFG.buildingName(entry)}</span><span class="t-sub"></span>`;
+  }
+  return group;
+}
+
+function upgradeBuilding(b) {
+  if (!b) return { ok: false, reason: 'no-building' };
+  const def = CFG.BUILDINGS[b.type];
+  if (!def.upgrade) return { ok: false, reason: 'no-upgrade' };
+  if (b.level >= 2) return { ok: false, reason: 'max-level' };
+  if (!canAfford(def.upgrade.cost)) {
+    toast(`업그레이드 재료가 부족해요: ${missingText(def.upgrade.cost)}`, 'warn');
+    audio.play('error');
+    return { ok: false, reason: 'cost' };
+  }
+  payCost(def.upgrade.cost);
+  spendStamina(4);
+  b.entry.level = 2;
+  replaceBuildingGroup(b, b.entry, true);
+  const pos = new THREE.Vector3(b.x, b.baseY, b.z);
+  particles.spawn(pos, 0xffe14a, 18, 3.2, { shape: 'spark', up: 0.4, upV: 4.0, grav: 2.2, life: 0.95, jitter: 1.6 });
+  particles.spawn(pos, 0xd9c49a, 12, 4.2, { shape: 'dust', up: 0.25, upV: 1.8, grav: 0.9, life: 0.9, drag: 2, jitter: 1.4 });
+  particles.ring(pos, 0x9be36a, { r0: b.def.radius * 0.5, r1: b.def.radius * 1.9, life: 0.65 });
+  audio.play('upgrade');
+  fxCounters.buildSparkle++; fxCounters.upgrade = (fxCounters.upgrade || 0) + 1;
+  noteFx({ kind: 'upgrade', type: b.type, level: 2 });
+  toast(`⬆️ ${def.name} → ${def.upgrade.name} Lv.2 업그레이드! ${def.upgrade.effect}`, 'good');
+  renderHotbar(); updateGoalCard();
+  save();
+  if (modalOpen === 'building') renderModal();
+  return { ok: true, type: b.type, level: 2 };
+}
+
+function demolishBuilding(b) {
+  if (!b) return { ok: false, reason: 'no-building' };
+  if (b.type === 'raft') { toast('탈출 뗏목은 철거할 수 없어요', 'warn'); audio.play('error'); return { ok: false, reason: 'no-raft' }; }
+  const refund = CFG.buildingRefund(b.entry);
+  const idx = state.buildings.indexOf(b.entry);
+  if (idx >= 0) state.buildings.splice(idx, 1);
+  const bi = buildings.indexOf(b);
+  if (bi >= 0) buildings.splice(bi, 1);
+  scene.remove(b.group);
+  b.group.traverse(o => { if (o.isMesh) o.geometry.dispose?.(); });
+  b.tagEl?.remove();
+  fadeRecords.delete('bld' + b.type + b.x.toFixed(1));
+  for (const [k, v] of Object.entries(refund)) gain(k, v);
+  const pos = new THREE.Vector3(b.x, b.baseY, b.z);
+  particles.spawn(pos, 0xc9b08a, 18, 4.6, { shape: 'dust', up: 0.25, upV: 2.0, grav: 0.9, life: 1.0, drag: 2, jitter: 1.8 });
+  particles.spawn(pos, 0xbfa77c, 14, 3.8, { shape: 'chip', up: 0.3, upV: 4.0, grav: 10, life: 0.75, jitter: 1.6 });
+  particles.ring(pos, 0xdfc9a0, { r0: 0.5, r1: b.def.radius * 1.6, life: 0.55 });
+  audio.play('demolish');
+  fxCounters.demolish = (fxCounters.demolish || 0) + 1;
+  noteFx({ kind: 'demolish', type: b.type });
+  const txt = Object.entries(refund).map(([k, n]) => `${CFG.ITEM_META[k].name} +${n}`).join(', ');
+  toast(`🧱 ${CFG.buildingName(b.entry)} 철거 완료 — 자원 50% 회수: ${txt || '없음'}`, 'good');
+  closeModal();
+  updateGoalCard();
+  save();
+  return { ok: true, type: b.type, refund };
+}
+
+function nearestBuildingOfType(type, r) {
+  let best = null, bd = 1e9;
+  for (const b of buildings) if (b.type === type) { const d = dist2(heroX, heroZ, b.x, b.z); if (d < r && d < bd) { bd = d; best = b; } }
+  return best;
+}
+function bestBuildingLevel(type) {
+  let lv = 1;
+  for (const b of buildings) if (b.type === type) lv = Math.max(lv, b.level || 1);
+  return lv;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1019,6 +1190,23 @@ function performAction() {
     return;
   }
 
+  // V0.7 탐험 랜드마크 — 동굴 · 난파선 (하루 1회, 횃불을 들면 덜 지치고 더 얻는다)
+  if (t.kind === 'cave' || t.kind === 'wreck') {
+    const key = t.kind, lm = landmarks[key];
+    if (exploredToday(key)) {
+      toast(`${lm.def.name}은(는) 오늘 이미 탐색했어요 — 내일 다시 살펴보세요`, 'warn');
+      audio.play('error');
+      return;
+    }
+    const torch = state.equipped === 'torch';
+    swing(key === 'cave' ? 0.7 : 0.65, () => {
+      if (exploredToday(key)) return;
+      if (key === 'cave') exploreCave(lm, torch);
+      else exploreWreck(lm, torch);
+    }, key === 'cave' ? 'thrust' : 'grab');
+    return;
+  }
+
   if (t.kind === 'boar') {
     if (state.equipped === 'spear') {
       swing(0.5, () => { if (boar && (boar.phase === 'warn' || boar.phase === 'approach')) { spendStamina(4); repelBoar(true); } }, 'thrust');
@@ -1130,28 +1318,30 @@ function performAction() {
     if (b.type === 'workbench') { openModal('craft'); return; }
     if (b.type === 'shelter') { openModal('rest', { shelter: true }); return; }
     if (b.type === 'campfire') {
+      const fireLv = b.level || 1;
+      const cookBonus = fireLv >= 2 ? 1 : 0;   // V0.7 화덕: 재료 1개로 완성 요리 2개
       if ((state.inv.meat || 0) > 0) {
         swing(0.6, () => {
-          state.inv.meat--; gain('cookedMeat', 1, true);
+          state.inv.meat--; gain('cookedMeat', 1 + cookBonus, true);
           spendStamina(2);
-          chip('cookedMeat', '+1 구운 고기');
+          chip('cookedMeat', `+${1 + cookBonus} 구운 고기`);
           state.statsLife.cooked++;
-          applyStats({ warmth: 8, sanity: 5 });
+          applyStats({ warmth: fireLv >= 2 ? 12 : 8, sanity: fireLv >= 2 ? 7 : 5 });
           audio.play('crackle'); audio.play('pickup');
-          toast('멧돼지 고기를 노릇하게 구웠어요! 🍖🔥', 'good');
+          toast(fireLv >= 2 ? '화덕에서 멧돼지 고기를 2개나 노릇하게 구웠어요! 🍖🔥' : '멧돼지 고기를 노릇하게 구웠어요! 🍖🔥', 'good');
           particles.spawn(new THREE.Vector3(b.x, b.baseY + 0.9, b.z), 0xffc04a, 6, 1.4, { shape: 'spark', up: 0.4, upV: 2.6, grav: 1.6, life: 0.8 });
           onInvChange();
           checkGoals();
         }, 'grab');
       } else if (state.inv.fish > 0) {
         swing(0.55, () => {
-          state.inv.fish--; gain('cookedFish', 1, true);
+          state.inv.fish--; gain('cookedFish', 1 + cookBonus, true);
           spendStamina(2);
-          chip('cookedFish', '+1 구운 생선');
+          chip('cookedFish', `+${1 + cookBonus} 구운 생선`);
           state.statsLife.cooked++;
-          applyStats({ warmth: 8, sanity: 4 });
+          applyStats({ warmth: fireLv >= 2 ? 12 : 8, sanity: fireLv >= 2 ? 6 : 4 });
           audio.play('crackle'); audio.play('pickup');
-          toast('생선을 노릇하게 구웠어요! 🐟🔥', 'good');
+          toast(fireLv >= 2 ? '화덕에서 생선을 2마리나 노릇하게 구웠어요! 🐟🔥' : '생선을 노릇하게 구웠어요! 🐟🔥', 'good');
           particles.spawn(new THREE.Vector3(b.x, b.baseY + 0.9, b.z), 0xffc04a, 6, 1.4, { shape: 'spark', up: 0.4, upV: 2.6, grav: 1.6, life: 0.8 });
           onInvChange();
           checkGoals();
@@ -1161,9 +1351,9 @@ function performAction() {
         swing(0.55, () => { boilWater(); }, 'grab');
       } else {
         swing(0.5, () => {
-          applyStats({ warmth: 14, sanity: 5 });
+          applyStats({ warmth: fireLv >= 2 ? 18 : 14, sanity: fireLv >= 2 ? 8 : 5 });
           audio.play('crackle');
-          toast('모닥불 옆에서 몸을 녹였어요 🔥 (체온 +14)');
+          toast(fireLv >= 2 ? '화덕 옆에서 몸을 녹였어요 🔥 (체온 +18)' : '모닥불 옆에서 몸을 녹였어요 🔥 (체온 +14)');
           particles.spawn(new THREE.Vector3(b.x, b.baseY + 0.9, b.z), 0xffa030, 8, 1.5, { shape: 'spark', up: 0.3, upV: 3.0, grav: 1.2, life: 0.9 });
         }, 'grab');
       }
@@ -1194,7 +1384,7 @@ function performAction() {
           toast('멧돼지가 망가뜨려서 내일 아침 수확이 없어요. 그 다음날부터 다시 자라요', 'warn');
           particles.spawn(new THREE.Vector3(b.x, b.baseY + 0.4, b.z), 0x8b7355, 5, 1.5, { shape: 'dust', up: 0.2, upV: 1.2, grav: 1.2, life: 0.8, drag: 1.5 });
         } else {
-          toast('텃밭에 열매가 주렁주렁! 내일 아침에 열매 +2를 수확해요', 'good');
+          toast((b.level || 1) >= 2 ? '풍요로운 텃밭에 열매가 주렁주렁! 내일 아침에 열매 +4를 수확해요' : '텃밭에 열매가 주렁주렁! 내일 아침에 열매 +2를 수확해요', 'good');
           // V0.5: 텃밭 살펴보기 — 열매·잎사귀가 톡톡
           particles.spawn(new THREE.Vector3(b.x, b.baseY + 0.55, b.z), 0xe8404f, 6, 1.9, { shape: 'drop', up: 0.2, upV: 2.8, grav: 9, life: 0.65, jitter: 1.4 });
           particles.spawn(new THREE.Vector3(b.x, b.baseY + 0.5, b.z), 0x5fae45, 4, 1.7, { shape: 'leaf', up: 0.2, upV: 2.2, grav: 3, life: 0.9, jitter: 1.4 });
@@ -1280,6 +1470,91 @@ function openDrift() {
   state.driftOpened++;
   toast(`표류물을 열었어요! ${Object.entries(loot).map(([k, n]) => `${CFG.ITEM_META[k].name} +${n}`).join(', ')}`, 'good');
   checkGoals();
+  save();
+}
+
+// ─────────────────────────────────────────────────────────────
+//  V0.7 탐험 랜드마크 — 동굴(광석 · 박쥐 · 보물) · 난파선(천 · 밪줄 · 통조림 · 지도 단서)
+// ─────────────────────────────────────────────────────────────
+function exploredToday(key) {
+  const st = state.explore && state.explore[key];
+  return !!st && st.lastDay === state.day;
+}
+function lootText(loot) {
+  return Object.entries(loot).filter(([, n]) => n > 0).map(([k, n]) => `${CFG.ITEM_META[k].name} +${n}`).join(', ');
+}
+
+function exploreCave(lm, torch) {
+  const ex = lm.def.explore;
+  spendStamina(torch ? ex.torchStamina : ex.stamina);
+  state.explore.cave.lastDay = state.day;
+  state.explore.cave.visits = (state.explore.cave.visits || 0) + 1;
+  const loot = { stone: torch ? 3 : 2, ore: torch ? 2 : 1 };
+  let bat = false, bonus = false;
+  const r = Math.random();
+  if (torch) {
+    if (r < 0.45) { loot.cloth = (loot.cloth || 0) + 1; bonus = true; }   // 횃불로 박쥐를 쫓고 더 깊이 탐색
+  } else if (r < 0.45) {
+    bat = true;
+    applyStats({ health: -5, sanity: -6 });
+  }
+  if (Math.random() < (torch ? 0.35 : 0.12)) { bonus = true; loot.canned = (loot.canned || 0) + 1; loot.cloth = (loot.cloth || 0) + 1; }
+  for (const [k, n] of Object.entries(loot)) gain(k, n);
+  const pos = new THREE.Vector3(lm.x, lm.y + 1.2, lm.z + 1.2);
+  particles.spawn(pos, 0x8a8478, 14, 3.6, { shape: 'dust', up: 0.15, upV: 1.6, grav: 0.9, life: 1.0, drag: 1.8, jitter: 1.4 });
+  particles.spawn(pos, 0x8f959c, 10, 3.0, { shape: 'chip', up: 0.2, upV: 3.6, grav: 11, life: 0.7, jitter: 1.2 });
+  particles.spawn(new THREE.Vector3(lm.x, lm.y + 1.5, lm.z + 1.4), 0x5fd4ff, 8, 2.2, { shape: 'spark', up: 0.4, upV: 2.8, grav: 1.6, life: 0.85, jitter: 1.2 });
+  particles.ring(new THREE.Vector3(lm.x, lm.y, lm.z + 1.0), 0x8fe6ff, { r0: 0.6, r1: 3.0, life: 0.6 });
+  audio.play('cave');
+  if (bat) { audio.play('bat'); toast('🦇 동굴 안에서 박쥐 떼가 쏟아져 나왔어요! 횃불을 들면 쫓으며 더 깊이 들어갈 수 있어요 (체력 -5 · 정신력 -6)', 'warn'); }
+  if (torch) toast(`🔥 횃불을 들어 동굴 깊숙이 들어갔어요! ${lootText(loot)}${bonus ? ' — 광맥을 찾았어요!' : ''}`, 'good');
+  else toast(`⛏️ 동굴에서 광석을 캤어요! ${lootText(loot)}${bonus ? ' — 뜻밖의 보물을 찾았어요!' : ''}`, 'good');
+  fxCounters.caveExplore = (fxCounters.caveExplore || 0) + 1;
+  noteFx({ kind: 'caveExplore', torch: !!torch, bat, loot });
+  updateGoalCard();
+  save();
+}
+
+function exploreWreck(lm, torch) {
+  const ex = lm.def.explore;
+  spendStamina(torch ? ex.torchStamina : ex.stamina);
+  state.explore.wreck.lastDay = state.day;
+  state.explore.wreck.visits = (state.explore.wreck.visits || 0) + 1;
+  const loot = { cloth: torch ? 2 : 1, rope: torch ? 2 : 1, canned: torch ? 2 : 1, clue: 1 };
+  let hurt = false;
+  const r = Math.random();
+  if (!torch && r < 0.35) {
+    hurt = true;
+    applyStats({ health: -4, sanity: -4 });
+  } else if (torch) {
+    loot.canned += 1;
+  }
+  for (const [k, n] of Object.entries(loot)) gain(k, n);
+  const py = Math.max(0.1, lm.y);
+  const pos = new THREE.Vector3(lm.x, py + 1.0, lm.z);
+  particles.spawn(pos, 0xc9b08a, 12, 3.4, { shape: 'dust', up: 0.2, upV: 1.8, grav: 0.9, life: 1.0, drag: 1.8, jitter: 1.8 });
+  particles.spawn(pos, 0x8a6a42, 10, 3.2, { shape: 'chip', up: 0.25, upV: 3.8, grav: 10, life: 0.75, jitter: 1.6 });
+  particles.spawn(pos, 0x8fe6ff, 8, 2.2, { shape: 'drop', up: 0.1, upV: 3.0, grav: 8, life: 0.65, jitter: 1.6 });
+  particles.ring(new THREE.Vector3(lm.x, py, lm.z), 0x9fe6ff, { r0: 0.7, r1: 3.4, life: 0.65 });
+  audio.play('wreck');
+  if (hurt) { audio.play('error'); toast('🪵 썩은 갑판이 무너져 다리에 상처를 입었어요! 횃불을 들면 안전하게 선실을 뒤질 수 있어요 (체력 -4 · 정신력 -4)', 'warn'); }
+  else toast(`${torch ? '🔥 횃불을 밝혀 선실을 뒤졌어요!' : '🚢 난파선 잔해를 뒤졌어요!'} ${lootText(loot)}`, 'good');
+  // 지도 단서 3개 → 숨겨둔 보물상자 발견
+  if ((state.inv.clue || 0) >= 3) {
+    state.inv.clue -= 3;
+    state.explore.treasureFound = (state.explore.treasureFound || 0) + 1;
+    const t = { canned: 2, cloth: 2, ore: 2 };
+    for (const [k, n] of Object.entries(t)) gain(k, n);
+    particles.spawn(new THREE.Vector3(lm.x, py + 1.4, lm.z), 0xffe14a, 20, 3.6, { shape: 'spark', up: 0.4, upV: 4.2, grav: 2.0, life: 1.0, jitter: 1.6 });
+    particles.ring(new THREE.Vector3(lm.x, py, lm.z), 0xffe27a, { r0: 0.8, r1: 4.0, life: 0.7 });
+    audio.play('treasure');
+    toast(`🗺️ 지도 단서 3개를 맞춰 숨겨진 보물상자를 찾았어요! ${lootText(t)}`, 'good');
+    fxCounters.treasure = (fxCounters.treasure || 0) + 1;
+    noteFx({ kind: 'treasure' });
+  }
+  fxCounters.wreckExplore = (fxCounters.wreckExplore || 0) + 1;
+  noteFx({ kind: 'wreckExplore', torch: !!torch, hurt, loot });
+  updateGoalCard();
   save();
 }
 
@@ -2030,9 +2305,11 @@ function updateGoalCard() {
 let modalOpen = null;
 let modalOpts = {};
 let confirmNewGame = false;
+let confirmDemolish = false;
 
 function openModal(kind, opts = {}) {
-  modalOpen = kind; modalOpts = opts; confirmNewGame = false;
+  modalOpen = kind; modalOpts = opts; confirmNewGame = false; confirmDemolish = false;
+  if (kind !== 'building') cancelClickOrder();   // V0.7: 모달을 열면 클릭 이동·자동 상호작용 중단
   $('modal-backdrop').classList.remove('hidden');
   $('modal-body').scrollTop = 0;
   renderModal();
@@ -2065,7 +2342,7 @@ function renderModal() {
   if (modalOpen === 'bag') {
     title.textContent = '가방';
     let h = '<div class="bag-grid">';
-    const order = ['wood', 'stone', 'leaf', 'fiber', 'rope', 'cloth', 'berry', 'coconut', 'fish', 'cookedFish', 'meat', 'cookedMeat', 'canned', 'water', 'purifiedWater'];
+    const order = ['wood', 'stone', 'leaf', 'fiber', 'rope', 'cloth', 'ore', 'berry', 'coconut', 'fish', 'cookedFish', 'meat', 'cookedMeat', 'canned', 'water', 'purifiedWater', 'clue'];
     const nearFireBag = !!buildingNear('campfire', 4.8);
     for (const id of order) {
       const n = state.inv[id] || 0;
@@ -2130,6 +2407,46 @@ function renderModal() {
     return;
   }
 
+  if (modalOpen === 'building') {
+    const b = modalOpts.b;
+    if (!b || !buildings.includes(b)) { title.textContent = '건물 관리'; body.innerHTML = '<div class="empty-note">지금은 관리할 건물이 없어요.</div>'; return; }
+    const def = b.def, lv = b.level || 1, nm = CFG.buildingName(b.entry);
+    title.textContent = `${nm} 관리`;
+    const iconName = lv >= 2 && def.upgrade ? def.upgrade.icon : def.icon;
+    let effect = '';
+    if (b.type === 'campfire') effect = lv >= 2 ? '효과: 요리 1개 → 2개 · 체온·정신력 회복 ↑ · 불빛 범위 ↑' : '효과: 체온 회복 · 요리 · 물 끓이기';
+    else if (b.type === 'shelter') effect = lv >= 2 ? '효과: 휴식 스태미나 +38 · 잠 회복 체력 +40% · 정신력 ↑' : '효과: 잠자기 · 잠깐 쉬기 (스태미나 +28)';
+    else if (b.type === 'collector') effect = `효과: 저장 ${b.entry.charge || 0}/${collectorCap(b)}통 · 매일 아침 +${lv >= 2 ? 2 : 1} (스콜 +${lv >= 2 ? 3 : 2}) · 정수된 물`;
+    else if (b.type === 'farm') effect = `효과: 매일 아침 열매 +${lv >= 2 ? 4 : 2}`;
+    else if (b.type === 'workbench') effect = '효과: 도구·재료 제작';
+    else if (b.type === 'beacon') effect = '효과: 밤에 봉화를 피워 구조선 신호';
+    else if (b.type === 'raft') effect = `효과: 탈출 뗏목 (${b.entry.stage || 1}/3단계)`;
+    let h = `<div class="card"><svg class="big-ic"><use href="#i-${iconName}"></use></svg><div class="info"><div class="name">${nm} <span class="tags-line">Lv.${lv}</span></div><div class="desc">${lv >= 2 && def.upgrade ? def.upgrade.desc : def.desc}</div><div class="tags-line">${effect}</div></div></div>`;
+    // ── 업그레이드 ──
+    if (def.upgrade) {
+      h += '<div class="sec-title">Lv.2 업그레이드</div>';
+      if (lv >= 2) {
+        h += `<div class="chk done">${icon('check')}<span>${def.upgrade.name} 완성 — 최고 단계예요</span></div>`;
+      } else {
+        const affordable = canAfford(def.upgrade.cost);
+        h += `<div class="card"><svg class="big-ic"><use href="#i-${def.upgrade.icon}"></use></svg><div class="info"><div class="name">${def.name} → ${def.upgrade.name} (Lv.2)</div><div class="desc">${def.upgrade.desc}</div><div class="tags-line">${def.upgrade.effect}</div><div class="costs">${costChipsHtml(def.upgrade.cost)}</div></div><div class="side"><button class="btn sm" data-act="bld-upgrade" ${affordable ? '' : 'disabled'}>업그레이드</button></div></div>`;
+        if (!affordable) h += `<div class="muted-note warn">재료가 부족해요: ${missingText(def.upgrade.cost)}</div>`;
+      }
+    }
+    // ── 철거 ──
+    if (b.type !== 'raft') {
+      const refund = CFG.buildingRefund(b.entry);
+      const refundTxt = Object.entries(refund).map(([k, n]) => `${CFG.ITEM_META[k].name} +${n}`).join(' · ') || '회수할 자원 없음';
+      h += `<div class="sec-title">철거</div>`;
+      h += `<div class="muted-note">지금 가진 재료의 50%를 돌려받아요 — ${refundTxt}</div>`;
+      h += `<button class="btn danger" style="width:100%;margin-top:6px;padding:9px" data-act="bld-demolish">${icon('trash')} ${confirmDemolish ? '정말 철거할까요? 한 번 더 누르세요!' : '철거하고 자원 50% 회수'}</button>`;
+    } else {
+      h += `<div class="muted-note">탈출 뗏목은 부두에서 건조·업그레이드하며 철거할 수 없어요.</div>`;
+    }
+    body.innerHTML = h;
+    return;
+  }
+
   if (modalOpen === 'rest') {
     title.textContent = '휴식';
     const hasShelter = modalOpts.shelter || !!buildingNear('shelter', 3.6);
@@ -2158,6 +2475,9 @@ function renderModal() {
     h += `<div class="kv"><span>성장 단계</span><b>Lv.${state.stage + 1} ${CFG.STAGES[state.stage].name}</b></div>`;
     h += `<div class="kv"><span>발견한 엔딩</span><b>${Object.values(state.endings).filter(Boolean).length} / 3</b></div>`;
     h += `<div class="kv"><span>지은 건물</span><b>${state.buildings.length}개</b></div>`;
+    h += `<div class="kv"><span>건물 업그레이드 · 철거</span><b>${state.buildings.filter(b => CFG.buildingLevel(b) >= 2).length} / ${fxCounters.demolish || 0}회</b></div>`;
+    h += `<div class="kv"><span>동굴 · 난파선 탐색</span><b>${state.explore.cave.visits || 0} / ${state.explore.wreck.visits || 0}회</b></div>`;
+    h += `<div class="kv"><span>보물상자 · 지도 단서</span><b>${state.explore.treasureFound || 0}회 · ${state.inv.clue || 0}개</b></div>`;
     h += `<div class="kv"><span>벌목 / 채석</span><b>${state.statsLife.chopped} / ${state.statsLife.mined}회</b></div>`;
     h += `<div class="kv"><span>멧돼지 격퇴 / 습격</span><b>${state.statsLife.boars || 0} / ${state.statsLife.raids || 0}회</b></div>`;
     h += `<div class="kv"><span>겪은 사건</span><b>${state.statsLife.events || 0}회</b></div>`;
@@ -2179,8 +2499,8 @@ function renderModal() {
     h += `<button class="opt-btn" data-act="export-save">${icon('bag')}<div><div>저장 파일 내보내기 (JSON)</div><div class="od">지금 상태를 파일로 백업해요</div></div></button>`;
     h += `<button class="opt-btn" data-act="import-save">${icon('box')}<div><div>저장 파일 가져오기 (JSON)</div><div class="od">검증을 통과한 파일만 불러와요 — 잘못된 파일은 기존 저장을 덮어쓰지 않아요</div></div></button>`;
     h += `<div class="sec-title">조작 방법</div>`;
-    h += `<div class="muted-note">· PC: <b>WASD / 방향키</b> 이동 · <b>스페이스·E</b> 행동 · <b>1~8</b> 핫바 · <b>드래그</b> 카메라 회전 · <b>휠</b> 확대/축소<br>· 모바일: 왼쪽 <b>조이스틱</b> 이동 · 오른쪽 <b>행동</b> 버튼 · 한 손가락 드래그 회전 · 두 손가락 핀치 확대</div>`;
-    h += `<div class="sec-title">게임 정보</div><div class="muted-note">무인도에서 살아남기 (SURVIVAL ISLAND : THE LAST CASTAWAY) · V0.6 · schemaVersion ${CFG.SCHEMA_VERSION} · Three.js 3D 쿼터뷰 생존·건설 웹게임</div>`;
+    h += `<div class="muted-note">· PC: <b>WASD/화살표</b> 이동 · <b>좌클릭</b> 이동/채집 · <b>우클릭 드래그(Q/E)</b> 회전 · <b>휠</b> 줌 · <b>Space</b> 행동 · <b>1~8</b> 핫바 · 배치 중 <b>R</b> 회전<br>· 모바일: 왼쪽 <b>조이스틱</b> 이동 · 오른쪽 <b>행동</b> 버튼 · 한 손가락 드래그 회전 · 두 손가락 핀치 확대</div>`;
+    h += `<div class="sec-title">게임 정보</div><div class="muted-note">무인도에서 살아남기 (SURVIVAL ISLAND : THE LAST CASTAWAY) · V0.7 · schemaVersion ${CFG.SCHEMA_VERSION} · Three.js 3D 쿼터뷰 생존·건설 웹게임</div>`;
     body.innerHTML = h;
     if (confirmNewGame) body.querySelector('[data-act="newgame"]').classList.add('danger');
     return;
@@ -2327,6 +2647,13 @@ $('modal-body').addEventListener('click', e => {
   }
   else if (act === 'save') { save(); toast('저장했어요 💾', 'good'); }
   else if (act === 'boil') { boilWater(); }
+  else if (act === 'bld-upgrade') { upgradeBuilding(modalOpts.b); }
+  else if (act === 'bld-demolish') {
+    const b = modalOpts.b;
+    if (!b || !buildings.includes(b)) return;
+    if (!confirmDemolish) { confirmDemolish = true; renderModal(); audio.play('click'); return; }
+    demolishBuilding(b);
+  }
   else if (act === 'difficulty') { setDifficulty(arg); renderModal(); }
   else if (act === 'quality') { setQuality(arg); renderModal(); }
   else if (act === 'export-save') { downloadSave(); }
@@ -2440,12 +2767,14 @@ function buildRaftFromMenu() {
 
 function doRest() {
   if (timeSec < busyUntil) return;
-  applyStats({ stamina: 28, sanity: 6, health: 4, hunger: -1.5, thirst: -2 });
+  // V0.7 견고한 오두막(Lv.2): 휴식 회복 ↑
+  const shLv2 = bestBuildingLevel('shelter') >= 2;
+  applyStats({ stamina: shLv2 ? 38 : 28, sanity: shLv2 ? 8 : 6, health: shLv2 ? 6 : 4, hunger: -1.5, thirst: -2 });
   state.hour += 0.65;
   if (state.hour >= 24) { state.hour -= 24; advanceDay(); }
   closeModal();
   audio.play('sleep');
-  toast('잠깐 쉬었어요 — 스태미나 +28 💤', 'good');
+  toast(shLv2 ? '견고한 오두막에서 푹 쉬었어요 — 스태미나 +38 💤' : '잠깐 쉬었어요 — 스태미나 +28 💤', 'good');
   forceAtmoSoon();
   save();
 }
@@ -2501,7 +2830,8 @@ function sleepThroughNight() {
     state.sleep.lastNightKey = nightKeyNow();
     state.sleep.lastAt = CFG.absHour(state);
     const starved = preThirst <= 5 || preHunger <= 5;
-    applyStats({ hunger: -20, thirst: -24, stamina: 100, health: starved ? 0 : 30 * heal, sanity: 22, warmth: 35 });
+    const shLv2 = bestBuildingLevel('shelter') >= 2;   // V0.7 견고한 오두막
+    applyStats({ hunger: -20, thirst: -24, stamina: 100, health: starved ? 0 : (shLv2 ? 42 : 30) * heal, sanity: shLv2 ? 28 : 22, warmth: 35 });
     // V0.6: 탈수·굶주림을 잠으로 무한 회피할 수 없다 — 바닥인 채로 잔 것이면 아예 회복되지 않고 되레 체력이 깎인다
     if (preThirst <= 5) { applyStats({ health: -12, sanity: -6 }); toast('🥵 탈수 상태로 잠들었다가 몸이 더 축났어요 (체력 -12)', 'warn'); }
     if (preHunger <= 5) { applyStats({ health: -8, sanity: -4 }); toast('🍖 굶주린 채 잠들었다가 기운이 빠졌어요 (체력 -8)', 'warn'); }
@@ -2539,7 +2869,10 @@ function advanceDay() {
   state.eventMods.collector = 0;
   for (const b of buildings) {
     if (b.type === 'collector') {
-      b.entry.charge = clamp((b.entry.charge || 0) + (state.weather === 'rain' ? 2 : 1) + cMod, 0, 3);
+      const cap = collectorCap(b);
+      const lv2 = b.level >= 2;
+      const gainN = state.weather === 'rain' ? (lv2 ? 3 : 2) : (lv2 ? 2 : 1);
+      b.entry.charge = clamp((b.entry.charge || 0) + gainN + cMod, 0, cap);
       syncCollector(b);
       // V0.5: 아침에 빗물이 고인 수집기 위로 물방울이 톡톡 (화면이 밝아질 때까지 남도록 길게)
       particles.spawn(new THREE.Vector3(b.x, b.baseY + 1.3, b.z), 0x5fd4ff, 6, 1.5, { shape: 'drop', up: 0.1, upV: 2.2, grav: 7, life: 1.5, jitter: 1.0 });
@@ -2558,8 +2891,9 @@ function advanceDay() {
       b.entry.ruinedDay = 0;
       toast('🌱 텃밭은 멧돼지에게 짓밟혀 오늘 수확이 없어요', 'warn');
     } else {
-      state.inv.berry = (state.inv.berry || 0) + 2;
-      harvest += 2;
+      const harvestN = b.level >= 2 ? 4 : 2;   // V0.7 풍요로운 텃밭: 열매 +4
+      state.inv.berry = (state.inv.berry || 0) + harvestN;
+      harvest += harvestN;
       state.statsLife.harvests++;
       // V0.5: 텃밭 수확 피드백 — 열매·잎사귀가 톡톡 (아침 페이드가 걷힐 때까지 보이도록 life 1.6)
       particles.spawn(new THREE.Vector3(b.x, b.baseY + 0.55, b.z), 0xe8404f, 7, 1.9, { shape: 'drop', up: 0.2, upV: 2.8, grav: 8, life: 1.6, jitter: 1.6 });
@@ -2635,6 +2969,8 @@ function newGame(diffKey) {
   state = CFG.newState();
   if (CFG.DIFFICULTIES[diffKey]) state.difficulty = diffKey;
   state.weather = 'sunny';
+  clearClickOrder();
+  fxCounters.upgrade = 0; fxCounters.demolish = 0; fxCounters.rotate = 0; fxCounters.caveExplore = 0; fxCounters.wreckExplore = 0; fxCounters.treasure = 0;
   fishing = null; fishToken++; wasSick = false;
   hero.setBite(false);
   camDesiredDist = null;
@@ -2739,6 +3075,18 @@ function drawMinimap() {
   for (const b of buildings) {
     c.fillStyle = bcol[b.type] || '#fff'; c.strokeStyle = '#2a1608'; c.lineWidth = S * 0.012;
     c.beginPath(); c.arc(px(b.x), pz(b.z), S * 0.032, 0, 6.3); c.fill(); c.stroke();
+    if (b.level >= 2) {   // V0.7: 업그레이드된 건물은 금색 테두리
+      c.strokeStyle = '#ffe27a'; c.lineWidth = S * 0.016;
+      c.beginPath(); c.arc(px(b.x), pz(b.z), S * 0.045, 0, 6.3); c.stroke();
+    }
+  }
+  // V0.7: 탐험 랜드마크 — 동굴(회색) · 난파선(갈색)
+  for (const key of CFG.LANDMARK_ORDER) {
+    const lm = landmarks[key];
+    c.fillStyle = key === 'cave' ? '#b8c0c8' : '#d9a05a'; c.strokeStyle = '#2a1608'; c.lineWidth = S * 0.012;
+    c.beginPath(); c.arc(px(lm.x), pz(lm.z), S * 0.034, 0, 6.3); c.fill(); c.stroke();
+    c.fillStyle = key === 'cave' ? '#141414' : '#5f3d1d';
+    c.beginPath(); c.arc(px(lm.x), pz(lm.z), S * 0.015, 0, 6.3); c.fill();
   }
   // 멧돼지 (밤 습격)
   if (boar) {
@@ -2812,8 +3160,18 @@ function updateLabels() {
   }
   for (const b of buildings) {
     const near = dist2(heroX, heroZ, b.x, b.z) < 22;
-    const th = { campfire: 2.4, shelter: 4.6, workbench: 3.0, collector: 2.9, farm: 2.0, beacon: 4.6, raft: 4.2 }[b.type] || 2.6;
+    let th = { campfire: 2.4, shelter: 4.6, workbench: 3.0, collector: 2.9, farm: 2.0, beacon: 4.6, raft: 4.2 }[b.type] || 2.6;
+    if (b.level >= 2) th = { campfire: 3.2, shelter: 5.6, collector: 3.4, farm: 2.5 }[b.type] || th + 0.4;
     setTag(b.tagEl, b.x, b.baseY + th, b.z, !!(target && target.kind === 'building' && target.b === b), near);
+  }
+  // V0.7: 동굴 · 난파선 태그
+  for (const key of CFG.LANDMARK_ORDER) {
+    const lm = landmarks[key];
+    const near = dist2(heroX, heroZ, lm.x, lm.z) < 28;
+    const hot = !!(target && target.kind === lm.key);
+    const sub = exploredToday(key) ? '오늘 탐색 완료 · 내일 다시' : (state.equipped === 'torch' ? '횃불 보너스' : '');
+    if (lm.subEl.textContent !== sub) lm.subEl.textContent = sub;
+    setTag(lm.tagEl, lm.x, lm.y + lm.def.anchorY, lm.z, hot, near);
   }
   const pd = dist2(heroX, heroZ, CFG.POND.x, CFG.POND.z);
   setTag(pondTag, CFG.POND.x, CFG.POND.waterY + 1.0, CFG.POND.z + CFG.POND.r - 0.4, !!(target && target.kind === 'pond'), pd < 24);
@@ -2843,6 +3201,7 @@ function updateTargetRing(dt) {
   else if (target.kind === 'boar') { y = target.y; r = 1.3; }
   else if (target.kind === 'pond') { y = CFG.POND.waterY + 0.05; r = 1.05; }
   else if (target.kind === 'sea') { y = 0.09; r = 1.05; }
+  else if (target.kind === 'cave' || target.kind === 'wreck') { y = landmarks[target.kind].y + 0.1; r = 2.3; }
   targetRing.visible = true;
   targetRing.position.set(x, y + 0.1, z);
   const s = r * (1 + Math.sin(timeSec * 4.5) * 0.045);
@@ -2897,6 +3256,12 @@ function updateHud() {
     const showScoop = !!(target && target.kind === 'pond' && state.equipped !== 'rod' && !placing && !state.over);
     if (scoopBtn.classList.contains('hidden') === showScoop) scoopBtn.classList.toggle('hidden', !showScoop);
   }
+  // V0.7: 건물 옆에서 '관리' 버튼 (Lv.2 업그레이드 · 철거)
+  const manageBtn = $('btn-manage');
+  if (manageBtn) {
+    const showManage = !!(target && target.kind === 'building' && !placing && !state.over && !modalOpen);
+    if (manageBtn.classList.contains('hidden') === showManage) manageBtn.classList.toggle('hidden', !showManage);
+  }
   if (hint) {
     setText(hintTxt, 'hintTxt', hint.verb);
     const hh = `#i-${hint.icon}`;
@@ -2939,7 +3304,12 @@ $('btn-mute').addEventListener('click', () => {
 $('modal-close').addEventListener('click', closeModal);
 $('modal-backdrop').addEventListener('click', e => { if (e.target === $('modal-backdrop') && modalOpen !== 'gameover') closeModal(); });
 $('btn-place-ok').addEventListener('click', () => { ensureAudio(); tryPlaceConfirm(); });
+$('btn-place-rotate').addEventListener('click', () => { ensureAudio(); rotatePlacing(); });
 $('btn-place-cancel').addEventListener('click', cancelPlacing);
+$('btn-manage').addEventListener('click', () => {
+  ensureAudio();
+  if (target && target.kind === 'building') openModal('building', { b: target.b });
+});
 $('btn-scoop').addEventListener('click', () => { ensureAudio(); scoopPondWater(); });
 $('hud-toggle').addEventListener('click', () => {
   ensureAudio();
@@ -3173,6 +3543,258 @@ function updateOcclusion(dt) {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  V0.7 PC 조작 — 좌클릭 이동/자동 상호작용 · 호버 커서 · 우클릭 회전 · Q/E 카메라 회전 · 터치 UI
+// ─────────────────────────────────────────────────────────────
+moveMarker = (() => {
+  const g = new THREE.Group();
+  const rg = new THREE.RingGeometry(0.44, 0.6, 28); rg.rotateX(-Math.PI / 2);
+  const ring = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ color: 0x8fe6ff, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }));
+  const dg = new THREE.CircleGeometry(0.17, 14); dg.rotateX(-Math.PI / 2);
+  const dot = new THREE.Mesh(dg, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false }));
+  const pin = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.48, 6), new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: 0.98 }));
+  pin.rotation.x = Math.PI; pin.position.y = 1.15;
+  g.add(ring); g.add(dot); g.add(pin);
+  g.visible = false;
+  scene.add(g);
+  return { group: g, ring, dot, pin, x: 0, z: 0 };
+})();
+
+function clearClickOrder() {
+  moveTarget = null; autoAction = null; clickStuckT = 0;
+  if (moveMarker) moveMarker.group.visible = false;
+}
+function cancelClickOrder() { clearClickOrder(); }
+
+function setMoveMarker(x, z, color = 0x8fe6ff) {
+  if (!moveMarker) return;
+  moveMarker.x = x; moveMarker.z = z;
+  moveMarker.ring.material.color.setHex(color);
+  moveMarker.pin.material.color.setHex(color === 0x8fe6ff ? 0xffffff : 0xffe27a);
+  moveMarker.group.visible = true;
+  updateMoveMarker(0);
+}
+function updateMoveMarker(dt) {
+  if (!moveMarker || !moveMarker.group.visible) return;
+  const gy = groundY(moveMarker.x, moveMarker.z);
+  moveMarker.group.position.set(moveMarker.x, gy + 0.1, moveMarker.z);
+  moveMarker.ring.rotation.z += dt * 1.6;
+  moveMarker.ring.scale.setScalar(1 + Math.sin(timeSec * 5.5) * 0.08);
+  moveMarker.pin.position.y = 1.15 + Math.sin(timeSec * 3.4) * 0.1;
+}
+
+// 클릭한 지점이 물속·연못·건물 속이면 캐릭터 쪽으로 따라가며 걸을 수 있는 가장 가까운 점을 찾는다
+function resolveWalkable(x, z) {
+  if (isWalkable(x, z)) return { x, z };
+  for (let t = 0.9; t >= 0.05; t -= 0.05) {
+    const px = heroX + (x - heroX) * t, pz = heroZ + (z - heroZ) * t;
+    if (isWalkable(px, pz)) return { x: px, z: pz };
+  }
+  return null;
+}
+
+const pickRay = new THREE.Raycaster();
+pickRay.params.Points.threshold = 0.01;
+const pickNdc = new THREE.Vector2();
+function interactRoots() {
+  const roots = [];
+  for (const n of nodes) {
+    if (!n.active) continue;
+    if ((n.type === 'palm' || n.type === 'bush') && n.charges <= 0) continue;
+    roots.push({ root: n.mesh, kind: 'node', ref: n });
+  }
+  for (const b of buildings) roots.push({ root: b.group, kind: 'building', ref: b });
+  if (drift && drift.active) roots.push({ root: drift.group, kind: 'drift', ref: drift });
+  for (const key of CFG.LANDMARK_ORDER) { const lm = landmarks[key]; roots.push({ root: lm.group, kind: lm.key, ref: lm }); }
+  return roots;
+}
+function pickAt(cx, cy) {
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  pickNdc.set(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
+  pickRay.setFromCamera(pickNdc, camera);
+  const roots = interactRoots();
+  const hits = pickRay.intersectObjects(roots.map(r => r.root), true);
+  const terHits = world.terrain ? pickRay.intersectObject(world.terrain, false) : [];
+  const objHit = hits[0] || null, terHit = terHits[0] || null;
+  if (objHit && (!terHit || objHit.distance <= terHit.distance + 0.4)) {
+    let hit = null;
+    for (const r of roots) {
+      let o = objHit.object;
+      while (o) { if (o === r.root) { hit = r; break; } o = o.parent; }
+      if (hit) break;
+    }
+    if (hit) return { kind: hit.kind, ref: hit.ref, x: objHit.point.x, z: objHit.point.z, distance: objHit.distance };
+  }
+  if (terHit) {
+    const p = terHit.point;
+    if (CFG.inPond(p.x, p.z, 0.2)) return { kind: 'pond', ground: { x: p.x, z: p.z } };
+    return { kind: 'ground', ground: { x: p.x, z: p.z } };
+  }
+  return null;
+}
+
+function startAutoAction(kind, ref, x, z) {
+  moveTarget = null;
+  autoAction = { kind, ref, x, z, expire: timeSec + 24, stuck: 0 };
+  clickStuckT = 0;
+  setMoveMarker(x, z, 0xffe27a);
+  audio.play('click');
+  noteFx({ kind: 'clickOrder', target: kind });
+}
+
+function handleGroundClick(cx, cy) {
+  if (placing || modalOpen || sleeping || !ready || state.over) return false;
+  const pk = pickAt(cx, cy);
+  if (!pk) return false;
+  if (pk.kind === 'ground') {
+    const dest = resolveWalkable(pk.ground.x, pk.ground.z);
+    if (!dest) return false;
+    if (dist2(dest.x, dest.z, heroX, heroZ) < 0.45) return false;
+    autoAction = null;
+    moveTarget = { x: dest.x, z: dest.z };
+    clickStuckT = 0;
+    setMoveMarker(dest.x, dest.z, 0x8fe6ff);
+    noteFx({ kind: 'moveOrder', x: +dest.x.toFixed(2), z: +dest.z.toFixed(2) });
+    return true;
+  }
+  if (pk.kind === 'node') { startAutoAction('node', pk.ref, pk.ref.x, pk.ref.z); return true; }
+  if (pk.kind === 'building') { startAutoAction('building', pk.ref, pk.ref.x, pk.ref.z); return true; }
+  if (pk.kind === 'drift') { startAutoAction('drift', drift, drift.x, drift.z); return true; }
+  if (pk.kind === 'cave' || pk.kind === 'wreck') {
+    const lm = landmarks[pk.kind];
+    startAutoAction(lm.key, lm, lm.x, lm.z + (lm.key === 'cave' ? 1.6 : 0));
+    return true;
+  }
+  if (pk.kind === 'pond') {
+    // 캐릭터 쪽 연못 가장자리로 걸어가 물 마시기/낚시
+    const hx = heroX - CFG.POND.x, hz = heroZ - CFG.POND.z; const hl = Math.hypot(hx, hz) || 1;
+    const px = CFG.POND.x + hx / hl * (CFG.POND.r + 0.55), pz = CFG.POND.z + hz / hl * (CFG.POND.r + 0.55);
+    startAutoAction('pond', null, px, pz);
+    return true;
+  }
+  return false;
+}
+
+// 한 프레임: 클릭 이동·자동 상호작용. 이동했으면 true
+function stepClickOrder(dt) {
+  if (placing || modalOpen || sleeping || !ready || state.over) return false;
+  const cold = state.stats.warmth < 25 ? 0.72 : 1;
+  const spd = (state.stats.stamina < 4 ? 3.2 : 5.4) * cold;
+  if (autoAction) {
+    if (timeSec > autoAction.expire) { clearClickOrder(); return false; }
+    const t = computeTarget();
+    const match = !!(t && (
+      (autoAction.kind === 'node' && t.kind === 'node' && t.node === autoAction.ref) ||
+      (autoAction.kind === 'building' && t.kind === 'building' && t.b === autoAction.ref) ||
+      (autoAction.kind === 'drift' && t.kind === 'drift') ||
+      (autoAction.kind === 'pond' && t.kind === 'pond') ||
+      ((autoAction.kind === 'cave' || autoAction.kind === 'wreck') && t.kind === autoAction.kind)
+    ));
+    if (match) {
+      if (timeSec >= busyUntil) {
+        facing = Math.atan2(t.x - heroX, t.z - heroZ);
+        performAction();
+        if (autoAction && autoAction.kind === 'node') {
+          const n = autoAction.ref;
+          const done = !n.active || ((n.type === 'palm' || n.type === 'bush') ? n.charges <= 0 : n.hits <= 0);
+          if (done) clearClickOrder();
+        } else if (autoAction) {
+          clearClickOrder();   // 건물·표류물·동굴·난파선·연못은 한 번 상호작용 후 종료
+        }
+      }
+      return false;
+    }
+    // 대상이 고갈·소멸했으면(채집 완료 등) 클릭 주문을 종료한다
+    if (autoAction.kind === 'node') {
+      const n = autoAction.ref;
+      if (!n.active || ((n.type === 'palm' || n.type === 'bush') ? n.charges <= 0 : n.hits <= 0)) { clearClickOrder(); return false; }
+    } else if (autoAction.kind === 'building' && !buildings.includes(autoAction.ref)) { clearClickOrder(); return false; }
+    else if (autoAction.kind === 'drift' && (!drift || !drift.active)) { clearClickOrder(); return false; }
+    const dx = autoAction.x - heroX, dz = autoAction.z - heroZ;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.35) return false;
+    const step = spd * dt;
+    const moved = moveHero(dx / len * step, dz / len * step);
+    if (moved) { facing = Math.atan2(dx, dz); autoAction.stuck = 0; return true; }
+    autoAction.stuck += dt;
+    if (autoAction.stuck > 0.6) clearClickOrder();
+    return false;
+  }
+  if (moveTarget) {
+    const dx = moveTarget.x - heroX, dz = moveTarget.z - heroZ;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.32) { clearClickOrder(); return false; }
+    const step = Math.min(len, spd * dt);
+    const moved = moveHero(dx / len * step, dz / len * step);
+    if (moved) { facing = Math.atan2(dx, dz); clickStuckT = 0; return true; }
+    clickStuckT += dt;
+    if (clickStuckT > 0.5) clearClickOrder();
+  }
+  return false;
+}
+
+function updateHover() {
+  if (!hoverDirty) return;
+  hoverDirty = false;
+  if (!mouseNdc || placing || modalOpen || !ready) {
+    hoverPick = null;
+    canvas.classList.remove('hover-target');
+    return;
+  }
+  const pk = pickAt(mouseNdc.cx, mouseNdc.cy);
+  const interactive = !!(pk && pk.kind !== 'ground');
+  hoverPick = interactive ? { kind: pk.kind } : null;
+  canvas.classList.toggle('hover-target', interactive);
+}
+
+// V0.7: 데스크톱(터치 입력 전)에서는 조이스틱을 숨기고, 터치가 감지되면 자동으로 보여 준다
+function initTouchUi() {
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  const hasTouch = (navigator.maxTouchPoints || 0) > 0 || ('ontouchstart' in window);
+  touchUi = !!((coarse && hasTouch) || (hasTouch && window.innerWidth <= 900));
+  document.body.classList.toggle('touch-ui', touchUi);
+  const onTouch = () => { if (!touchUi) { touchUi = true; document.body.classList.add('touch-ui'); } };
+  window.addEventListener('touchstart', onTouch, { passive: true });
+  window.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') onTouch(); }, { passive: true });
+}
+initTouchUi();
+
+// PC 마우스: 좌클릭(짧은 탭) = 이동/채집, 우클릭·휠클릭 드래그 = 카메라 회전
+let clickCand = null;
+canvas.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'mouse') return;
+  if (e.button === 2 || e.button === 1) canvas.classList.add('rotating');
+  if (e.button === 0) clickCand = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
+});
+canvas.addEventListener('pointerup', e => {
+  if (e.pointerType !== 'mouse') return;
+  if (e.button === 2 || e.button === 1) canvas.classList.remove('rotating');
+  if (e.button !== 0 || !clickCand || clickCand.id !== e.pointerId) { clickCand = null; return; }
+  const moved = Math.hypot(e.clientX - clickCand.x, e.clientY - clickCand.y);
+  const dtMs = performance.now() - clickCand.t;
+  clickCand = null;
+  if (moved > 8 || dtMs > 450) return;   // 드래그는 무시
+  handleGroundClick(e.clientX, e.clientY);
+});
+canvas.addEventListener('pointercancel', () => { clickCand = null; canvas.classList.remove('rotating'); });
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;
+  mouseNdc = { cx: e.clientX, cy: e.clientY };
+  hoverDirty = true;
+});
+canvas.addEventListener('pointerleave', () => { mouseNdc = null; hoverDirty = true; });
+
+// Q/E 카메라 좌·우 부드러운 회전
+const CAM_UP = new THREE.Vector3(0, 1, 0);
+const camOff = new THREE.Vector3();
+function rotateCameraBy(angle) {
+  camOff.copy(camera.position).sub(controls.target);
+  camOff.applyAxisAngle(CAM_UP, angle);
+  camera.position.copy(controls.target).add(camOff);
+  camera.lookAt(controls.target);
+}
+
+// ─────────────────────────────────────────────────────────────
 //  메인 스텝
 // ─────────────────────────────────────────────────────────────
 const followVec = new THREE.Vector3();
@@ -3191,6 +3813,7 @@ function updateMovement(dt) {
   const len = Math.hypot(ix, iy);
   movingNow = false;
   if (len > 0.08) {
+    cancelClickOrder();   // V0.7: 수동 조작(키보드·조이스틱)이 들어오면 클릭 이동을 즉시 취소
     if (len > 1) { ix /= len; iy /= len; }
     // 카메라 기준 이동 방향
     let dx = camDir.x * iy + camRight.x * ix;
@@ -3204,6 +3827,8 @@ function updateMovement(dt) {
       movingNow = true;
       facing = Math.atan2(dx, dz);
     }
+  } else if (stepClickOrder(dt)) {
+    movingNow = true;   // V0.7: 좌클릭 이동·자동 상호작용으로 걸어가는 중
   }
   // 지면 높이 보간
   const gy = groundY(heroX, heroZ);
@@ -3246,8 +3871,10 @@ function updateSim(dt) {
   // 생존 수치
   const st = state.stats;
   const night = world.sky.night;
-  const nearFire = !!buildingNear('campfire', 4.8);
-  const inShelter = !!buildingNear('shelter', 3.8);
+  const fireBld = nearestBuildingOfType('campfire', 8);
+  const nearFire = !!(fireBld && dist2(heroX, heroZ, fireBld.x, fireBld.z) < ((fireBld.level || 1) >= 2 ? 6.4 : 4.8));
+  const fireLv2 = nearFire && (fireBld.level || 1) >= 2;
+  const inShelter = !!nearestBuildingOfType('shelter', 4.4);
   // V0.6: 난이도(소모 배율) · 배탈(수분·포만감 소모 급증, 체력 미세 감소, 스태미나 회복 둔화)
   const D = CFG.DIFFICULTIES[state.difficulty] || CFG.DIFFICULTIES.normal;
   const sick = isSick();
@@ -3263,7 +3890,7 @@ function updateSim(dt) {
   const wStep = (wTarget > st.warmth ? 1.0 : 0.3) * dt;
   st.warmth += clamp(wTarget - st.warmth, -wStep, wStep);
   let sDelta = night > 0.5 ? -0.05 : -0.01;
-  if (nearFire) sDelta += 0.22;
+  if (nearFire) sDelta += fireLv2 ? 0.36 : 0.22;
   if (inShelter) sDelta += 0.12;
   if (st.hunger < 20) sDelta -= 0.05;
   if (st.thirst < 20) sDelta -= 0.06;
@@ -3323,6 +3950,9 @@ function step(dt) {
   camAzimuth = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
 
   if (!paused) {
+    // V0.7: Q/E 카메라 좌·우 부드러운 회전
+    const qe = (keys.has('KeyQ') ? 1 : 0) - (keys.has('KeyE') ? 1 : 0);
+    if (qe) rotateCameraBy(qe * 1.8 * dt);
     updateMovement(dt);
     updateSim(dtSim);
     updateBoar(dt);
@@ -3422,6 +4052,10 @@ function step(dt) {
   }
 
   for (const s of eventScenes) { try { s.update && s.update(dt, timeSec); } catch (err) { console.warn(err); } }
+  // V0.7: 탐험 랜드마크 애니메이션 · 도착지 마커 · 호버 커서
+  for (const key of CFG.LANDMARK_ORDER) { const lm = landmarks[key]; if (lm.update) lm.update(dt, timeSec, world.sky.night); }
+  updateMoveMarker(dt);
+  updateHover();
   particles.update(dt);
   audio.sampleLevel();   // V0.5: 실제 출력 PCM 레벨 유지 (테스트·검증용)
 
@@ -3500,7 +4134,7 @@ function boot() {
     get target() { const d = describeTarget(target); return d ? { kind: target.kind, verb: d.verb, label: d.label } : null; },
     get buildingTypes() { return buildings.map(b => `${b.type}${b.type === 'raft' ? ':' + b.entry.stage : ''}`); },
     get buildingCount() { return buildings.length; },
-    get buildingsInfo() { return buildings.map(b => ({ type: b.type, x: +b.x.toFixed(2), z: +b.z.toFixed(2), stage: b.entry.stage || 1 })); },
+    get buildingsInfo() { return buildings.map(b => ({ type: b.type, x: +b.x.toFixed(2), z: +b.z.toFixed(2), rot: +(b.rot || 0).toFixed(3), stage: b.entry.stage || 1, level: b.level || 1, name: CFG.buildingName(b.entry), children: (() => { let n = 0; b.group.traverse(o => { if (o.isMesh) n++; }); return n; })() })); },
     get nodeCount() { return nodes.length; },
     get activeNodes() { return nodes.filter(n => n.active).length; },
     get drift() { return drift ? { x: +drift.x.toFixed(2), z: +drift.z.toFixed(2), active: drift.active, variant: drift.variant, name: drift.name } : null; },
@@ -3518,7 +4152,7 @@ function boot() {
     },
     get nodesNear() { return nodes.filter(n => n.active && dist2(heroX, heroZ, n.x, n.z) < 8).map(n => ({ type: n.type, x: +n.x.toFixed(1), z: +n.z.toFixed(1), d: +dist2(heroX, heroZ, n.x, n.z).toFixed(2), h: n.hits, c: n.charges })); },
     get pond() { return CFG.POND; },
-    get placing() { return placing ? { type: placing.type, valid: placing.valid, x: +placing.x.toFixed(2), z: +placing.z.toFixed(2), issue: placing.issue || null, anchored: !!placing.anchor, label: $('place-label').textContent } : null; },
+    get placing() { return placing ? { type: placing.type, valid: placing.valid, x: +placing.x.toFixed(2), z: +placing.z.toFixed(2), rot: +placing.rot.toFixed(3), rotSteps: placing.rotSteps, rotOffset: +placing.rotOffset.toFixed(3), ghostRotY: +placing.ghost.rotation.y.toFixed(3), issue: placing.issue || null, anchored: !!placing.anchor, label: $('place-label').textContent } : null; },
     get dock() { return { shore: CFG.DOCK.shore, end: CFG.DOCK.end, raft: CFG.DOCK.raft }; },
     // ── V0.3 디버그/테스트 훅 ──
     get boar() { return boar ? { x: +boar.x.toFixed(2), z: +boar.z.toFixed(2), phase: boar.phase, speed: +boar.speed.toFixed(2), dist: +dist2(heroX, heroZ, boar.x, boar.z).toFixed(2) } : null; },
@@ -3553,7 +4187,7 @@ function boot() {
     placeAnchor(x, z) { if (!placing) return false; placing.anchor = (x === null || z === null) ? null : { x, z }; return true; },
     save, newGame, forceAtmo,
     // ── V0.4.1 디버그/테스트 훅 (복장 · 사운드 잠금 해제 · 자원 밀도) ──
-    get version() { return '0.6.0'; },
+    get version() { return CFG.VERSION; },
     get heroLook() { return hero.getLook(); },
     get audio() {
       if (!audio.ctx) return null;
@@ -3566,6 +4200,8 @@ function boot() {
         unlocked: audio._unlocked,
         level: { rms: +lvl.rms.toFixed(5), peak: +lvl.peak.toFixed(5) },
         rmsHold: +audio.rmsHold.toFixed(5), peakHold: +audio.peakHold.toFixed(5),
+        lastPlay: audio.lastPlay || null,
+        playLog: { ...(audio.playLog || {}) },
       };
     },
     resetAudioHold() { audio.resetLevelHold(); },
@@ -3675,6 +4311,40 @@ function boot() {
       }
       return out;
     },
+    // ── V0.7 디버그/테스트 훅 (건물 회전·업그레이드·철거 · 동굴·난파선 탐험 · PC 클릭 조작) ──
+    get buildingsFull() { return buildings.map(b => ({ type: b.type, x: +b.x.toFixed(2), z: +b.z.toFixed(2), rot: +(b.rot || 0).toFixed(3), level: b.level || 1, name: CFG.buildingName(b.entry), charge: b.entry.charge ?? null, stage: b.entry.stage || 1 })); },
+    get landmarks() {
+      const out = {};
+      for (const key of CFG.LANDMARK_ORDER) {
+        const lm = landmarks[key];
+        let meshes = 0; lm.group.traverse(o => { if (o.isMesh) meshes++; });
+        out[key] = { key, name: lm.def.name, x: lm.x, z: lm.z, y: +lm.y.toFixed(2), r: lm.r, meshes, exploredToday: exploredToday(key), visits: state.explore[key].visits || 0, lastDay: state.explore[key].lastDay || 0, tagText: lm.tagEl ? lm.tagEl.textContent : '', tagVisible: lm.tagEl ? lm.tagEl.style.display !== 'none' : false };
+      }
+      return out;
+    },
+    get exploreState() { return JSON.parse(JSON.stringify(state.explore)); },
+    get moveOrder() {
+      return {
+        target: moveTarget ? { x: +moveTarget.x.toFixed(2), z: +moveTarget.z.toFixed(2) } : null,
+        auto: autoAction ? { kind: autoAction.kind, x: +autoAction.x.toFixed(2), z: +autoAction.z.toFixed(2) } : null,
+        markerVisible: !!(moveMarker && moveMarker.group.visible),
+        marker: moveMarker && moveMarker.group.visible ? { x: +moveMarker.x.toFixed(2), z: +moveMarker.z.toFixed(2) } : null,
+      };
+    },
+    get hover() { return { kind: hoverPick ? hoverPick.kind : null, cursorPointer: canvas.classList.contains('hover-target'), cssCursor: getComputedStyle(canvas).cursor }; },
+    get joystickVisible() { const el = $('joystick'); return !!el && getComputedStyle(el).display !== 'none'; },
+    get touchUi() { return { active: touchUi, bodyClass: document.body.classList.contains('touch-ui') }; },
+    get mouseButtons() { return { left: controls.mouseButtons.LEFT === null ? null : 'set', right: controls.mouseButtons.RIGHT, middle: controls.mouseButtons.MIDDLE, touches: Object.keys(controls.touches || {}).length }; },
+    get rotateBtnVisible() { const el = $('btn-place-rotate'); return !!el && !$('place-bar').classList.contains('hidden') && getComputedStyle(el).display !== 'none'; },
+    get manageBtnVisible() { const el = $('btn-manage'); return !!el && !el.classList.contains('hidden'); },
+    get modalTitle() { return modalOpen ? $('modal-title').textContent : null; },
+    get modalKind() { return modalOpen; },
+    clickAt(cx, cy) { return handleGroundClick(cx, cy); },
+    pickScreen(cx, cy) { const p = pickAt(cx, cy); return p ? { kind: p.kind, x: p.x !== undefined ? +p.x.toFixed(2) : null, z: p.z !== undefined ? +p.z.toFixed(2) : null, gx: p.ground ? +p.ground.x.toFixed(2) : null, gz: p.ground ? +p.ground.z.toFixed(2) : null } : null; },
+    cancelMove() { clearClickOrder(); return true; },
+    upgradeAt(type) { const b = buildings.find(x => x.type === type); return b ? upgradeBuilding(b) : { ok: false, reason: 'not-found' }; },
+    demolishAt(type) { const b = buildings.find(x => x.type === type); return b ? demolishBuilding(b) : { ok: false, reason: 'not-found' }; },
+    openBuildingManage(type) { const b = buildings.find(x => x.type === type); if (!b) return false; openModal('building', { b }); return true; },
   };
   // V0.4.1: iOS Safari WebKit 오디오 잠금 해제 — pointerdown뿐 아니라 터치·클릭·키 입력 모두에서 ensureAudio
   for (const evt of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'click', 'keydown']) {

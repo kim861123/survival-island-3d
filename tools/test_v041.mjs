@@ -44,7 +44,7 @@ async function runDesktop() {
   const log = (...a) => console.log('[D]', ...a);
 
   R.version = await ev(page, () => __island.version);
-  ok('version is 0.4.1 or later (V0.5/V0.6 build on V0.4.1)', /^0\.(4\.1|5\.\d+|6\.\d+)$/.test(R.version), R.version);
+  ok('version is 0.4.1 or later (V0.5/V0.6/V0.7 build on V0.4.1)', /^0\.(4\.1|5\.\d+|6\.\d+|7\.\d+)$/.test(R.version), R.version);
 
   // ── ③ 자원 노드 수 ──
   R.nodes = await ev(page, () => __island.nodeSummary);

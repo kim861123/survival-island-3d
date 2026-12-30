@@ -98,7 +98,7 @@ async function runDesktop() {
   // ── 0) 버전 · schemaVersion ──
   R.version.app = await ev(page, () => __island.version);
   R.version.schema = await ev(page, () => __island.schemaVersion);
-  ok('version is 0.6.0', R.version.app === '0.6.0', R.version.app);
+  ok('version is 0.6.0 or later (V0.7 builds on V0.6)', ['0.6.0', '0.7.0'].includes(R.version.app), R.version.app);
   ok('schemaVersion is 3', R.version.schema === 3, R.version.schema);
   await ev(page, () => __island.save());
   R.version.savedSchema = await ev(page, () => JSON.parse(localStorage.getItem('survival_island_3d_save_v2')).schemaVersion);
@@ -359,7 +359,7 @@ async function runDesktop() {
   log('settings segs', JSON.stringify(segs));
   ok('settings modal has 3 difficulty options with 보통 selected by default', segs.diff.length === 3 && segs.diff.includes('difficulty:normal:ON') && segs.diff.includes('difficulty:easy') && segs.diff.includes('difficulty:hard'), segs.diff);
   ok('settings modal has 3 quality options (저/중/고) and JSON export/import buttons', segs.quality.length === 3 && segs.quality.includes('quality:medium:ON') && segs.saveBtns === true, segs);
-  ok('settings modal shows V0.6 + schemaVersion 3', menu0.body.includes('V0.6') && menu0.body.includes('schemaVersion 3'), menu0.body.slice(-220));
+  ok('settings modal shows V0.6+ and schemaVersion 3', /V0\.(6|7)/.test(menu0.body) && menu0.body.includes('schemaVersion 3'), menu0.body.slice(-220));
   await shoot(page, 'p0_desktop_settings_menu.png');
   await page.click('[data-act="difficulty:hard"]'); await page.waitForTimeout(300);
   const diffHard = await ev(page, () => ({ d: __island.difficulty, txt: document.getElementById('modal-body').innerText }));
