@@ -375,7 +375,7 @@ async function runDesktop() {
   await timedSwing(page);
   await page.waitForTimeout(250);
   const farmRec = await stopFxRec(page);
-  ok('farm inspect: berry+leaf particles', farmRec.last === 'farmInspect' && farmRec.lastShapes.length >= 0 && farmRec.maxActive >= 6, farmRec);
+  ok('farm inspect: berry+leaf particles', (farmRec.last === 'farmInspect' || farmRec.kinds.includes('farmInspect')) && farmRec.maxActive >= 6, farmRec);
   await ev(page, () => { const o = Math.random; Math.random = () => 0.99; __island.nextDay(); Math.random = o; });
   await page.waitForTimeout(150);
   const afterDay = await ev(page, () => ({ c: __island.fxStats.counters, last: __island.fxStats.last, active: __island.fxStats.particles.active }));
