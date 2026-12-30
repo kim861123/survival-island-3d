@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   terrainHeight, terrainSlope, islandRadius, POND, DOCK, onDock,
-  smoothstep, lerp, clamp,
+  smoothstep, lerp, clamp, QUALITY,
 } from './config.js';
 
 // ─────────────────────────────────────────────────────────────
@@ -21,17 +21,18 @@ function vnoise(x, z) {
 }
 
 // 낮/노을/밤 키프레임 (시(hour) 기준)
+// V0.6: 밤·그늘의 반구광(환경광) 최저치를 올려 완전 검은 실루엣을 없앤다 (hs·hg·hi 상향)
 const SKY_KEYS = [
-  { h: 0.0,  top: '#070d2e', hor: '#12204d', sun: '#93a9ff', sunI: 0.55, hs: '#35467e', hg: '#101b2f', hi: 0.82, fog: '#0d1a40', deep: '#062238', shal: '#0b5a68', night: 1.0, cloud: '#2a3a66' },
-  { h: 4.8,  top: '#0b1238', hor: '#1c2a5e', sun: '#93a9ff', sunI: 0.5,  hs: '#35467e', hg: '#101b2f', hi: 0.8,  fog: '#101f48', deep: '#062238', shal: '#0c5a68', night: 0.92, cloud: '#2a3a66' },
+  { h: 0.0,  top: '#070d2e', hor: '#12204d', sun: '#93a9ff', sunI: 0.7,  hs: '#6074b0', hg: '#2c3854', hi: 1.15, fog: '#0d1a40', deep: '#062238', shal: '#0b5a68', night: 1.0, cloud: '#2a3a66' },
+  { h: 4.8,  top: '#0b1238', hor: '#1c2a5e', sun: '#93a9ff', sunI: 0.65, hs: '#6074b0', hg: '#2c3854', hi: 1.12, fog: '#101f48', deep: '#062238', shal: '#0c5a68', night: 0.92, cloud: '#2a3a66' },
   { h: 6.2,  top: '#4a7fc6', hor: '#ffb877', sun: '#ffb35c', sunI: 1.9,  hs: '#a8b8ff', hg: '#6b5744', hi: 0.95, fog: '#f6bf8e', deep: '#0a4a66', shal: '#16a3a0', night: 0.10, cloud: '#ffd4b4' },
   { h: 8.5,  top: '#2f86e0', hor: '#a6dcff', sun: '#fff3d6', sunI: 3.0,  hs: '#bfe4ff', hg: '#8b7a58', hi: 1.12, fog: '#bfe6ff', deep: '#0b5f86', shal: '#1fc4b0', night: 0.0,  cloud: '#ffffff' },
   { h: 13.0, top: '#1f7ce0', hor: '#b2e0ff', sun: '#ffffff', sunI: 3.4,  hs: '#c8e9ff', hg: '#8f7d5a', hi: 1.2,  fog: '#c2e8ff', deep: '#0a5f8a', shal: '#22c8b4', night: 0.0,  cloud: '#ffffff' },
   { h: 16.8, top: '#2c7fd6', hor: '#ffe2b0', sun: '#ffdca6', sunI: 2.9,  hs: '#c0dcff', hg: '#8b7a58', hi: 1.05, fog: '#ffe2b8', deep: '#0b5a80', shal: '#20bfae', night: 0.0,  cloud: '#fff0dc' },
-  { h: 17.85, top: '#3b3f92', hor: '#ff8a4c', sun: '#ff7a3c', sunI: 1.8,  hs: '#ffb08a', hg: '#5a3f3f', hi: 0.88, fog: '#ff9a66', deep: '#16375e', shal: '#2b8b8f', night: 0.22, cloud: '#ffb490' },
-  { h: 19.2, top: '#0e1742', hor: '#4b3a6e', sun: '#9a86d6', sunI: 0.6,  hs: '#404d8a', hg: '#141b2e', hi: 0.78, fog: '#2a2d5a', deep: '#0a2a48', shal: '#0f6c74', night: 0.82, cloud: '#4a4270' },
-  { h: 20.7, top: '#070d2e', hor: '#12204d', sun: '#93a9ff', sunI: 0.55, hs: '#35467e', hg: '#101b2f', hi: 0.82, fog: '#0d1a40', deep: '#062238', shal: '#0b5a68', night: 1.0,  cloud: '#2a3a66' },
-  { h: 24.0, top: '#070d2e', hor: '#12204d', sun: '#93a9ff', sunI: 0.55, hs: '#35467e', hg: '#101b2f', hi: 0.82, fog: '#0d1a40', deep: '#062238', shal: '#0b5a68', night: 1.0,  cloud: '#2a3a66' },
+  { h: 17.85, top: '#3b3f92', hor: '#ff8a4c', sun: '#ff7a3c', sunI: 1.8,  hs: '#ffb08a', hg: '#5a3f3f', hi: 1.0,  fog: '#ff9a66', deep: '#16375e', shal: '#2b8b8f', night: 0.22, cloud: '#ffb490' },
+  { h: 19.2, top: '#0e1742', hor: '#4b3a6e', sun: '#9a86d6', sunI: 0.7,  hs: '#6c78ba', hg: '#2e3957', hi: 1.08, fog: '#2a2d5a', deep: '#0a2a48', shal: '#0f6c74', night: 0.82, cloud: '#4a4270' },
+  { h: 20.7, top: '#070d2e', hor: '#12204d', sun: '#93a9ff', sunI: 0.7,  hs: '#6074b0', hg: '#2c3854', hi: 1.15, fog: '#0d1a40', deep: '#062238', shal: '#0b5a68', night: 1.0,  cloud: '#2a3a66' },
+  { h: 24.0, top: '#070d2e', hor: '#12204d', sun: '#93a9ff', sunI: 0.7,  hs: '#6074b0', hg: '#2c3854', hi: 1.15, fog: '#0d1a40', deep: '#062238', shal: '#0b5a68', night: 1.0,  cloud: '#2a3a66' },
 ];
 for (const k of SKY_KEYS) {
   for (const f of ['top', 'hor', 'sun', 'hs', 'hg', 'fog', 'deep', 'shal', 'cloud']) k['_' + f] = new THREE.Color(k[f]);
@@ -420,6 +421,7 @@ export function createWorld(renderer, scene) {
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     scene.add(inst);
+    W.grassInst = inst; W.grassFull = k;
 
     // 들꽃 (작은 구슬)
     const fg = new THREE.SphereGeometry(0.09, 6, 5);
@@ -448,6 +450,7 @@ export function createWorld(renderer, scene) {
     flowers.instanceMatrix.needsUpdate = true;
     if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
     scene.add(flowers);
+    W.flowerInst = flowers; W.flowerFull = f;
   }
 
   // ── 부두 (나무 잔교) ──
@@ -611,6 +614,9 @@ export function createWorld(renderer, scene) {
   // ── 조명 ──
   const hemi = new THREE.HemisphereLight(0xbfe4ff, 0x8b7a58, 1.1);
   scene.add(hemi);
+  // V0.6: 밤·그늘 밝기 바닥선 — 반구광·달빛이 부족해도 캐릭터가 검은 실루엣이 되지 않는다
+  const fill = new THREE.HemisphereLight(0xa9c1ff, 0x56617c, 0.18);
+  scene.add(fill);
   const sun = new THREE.DirectionalLight(0xffffff, 3.2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -622,13 +628,28 @@ export function createWorld(renderer, scene) {
   scene.add(sun);
   scene.add(sun.target);
   W.hemi = hemi;
+  W.fill = fill;
   W.sun = sun;
+
+  // V0.6: 그래픽 품질(저/중/고) — 식생 밀도·그림자 해상도
+  W.setQuality = function (q) {
+    const cfg = QUALITY[q] || QUALITY.medium;
+    if (W.grassInst) W.grassInst.count = Math.max(1, Math.round(W.grassFull * cfg.grassPct));
+    if (W.flowerInst) W.flowerInst.count = Math.max(1, Math.round(W.flowerFull * cfg.grassPct));
+    if (W.sun) {
+      W.sun.castShadow = !!cfg.shadows;
+      if (W.sun.shadow.mapSize.x !== cfg.shadowSize) {
+        W.sun.shadow.mapSize.set(cfg.shadowSize, cfg.shadowSize);
+        if (W.sun.shadow.map) { W.sun.shadow.map.dispose(); W.sun.shadow.map = null; }
+      }
+    }
+  };
 
   // ── 시간대별 상태 적용 ──
   const sunDir = new THREE.Vector3();
   const moonDir = new THREE.Vector3();
   const tmpCol = new THREE.Color();
-  W.sky = { night: 0, sunDir: sunDir.clone(), moonDir: moonDir.clone(), sunI: 3 };
+  W.sky = { night: 0, sunDir: sunDir.clone(), moonDir: moonDir.clone(), sunI: 3, hemiI: 1.1, fillI: 0.18 };
 
   W.updateAtmosphere = function (hour, weather, timeSec) {
     const k = sampleSky(hour);
@@ -666,14 +687,18 @@ export function createWorld(renderer, scene) {
       sun.position.copy(sunDir).multiplyScalar(75);
     } else {
       sun.color.set(0x9db4ff);
-      sun.intensity = 0.7 * (1 - rainF * 0.4);
+      sun.intensity = 1.0 * (1 - rainF * 0.35);
       sun.position.copy(moonDir).multiplyScalar(75);
     }
     sun.target.position.set(0, 0, 0);
 
     hemi.color.copy(k.hs).lerp(new THREE.Color(0x9aa8b8), rainF * 0.4);
     hemi.groundColor.copy(k.hg);
-    hemi.intensity = k.hi * dim;
+    // V0.6: 밤에는 반구광 하한선(0.95)을 보장해 완전 암전을 막는다
+    hemi.intensity = k.night > 0.5 ? Math.max(0.95, k.hi * dim) : k.hi * dim;
+    // V0.6: 밤 그늘 바닥선 — 밤일수록 은은한 푸른 환경광을 더한다
+    fill.intensity = lerp(0.18, 0.62, k.night);
+    fill.color.set(0xa9c1ff); fill.groundColor.set(0x56617c);
 
     // 바다 유니폼
     oceanUniforms.uTime.value = timeSec;
@@ -693,6 +718,8 @@ export function createWorld(renderer, scene) {
     W.sky.sunDir.copy(sunDir);
     W.sky.moonDir.copy(moonDir);
     W.sky.sunI = sun.intensity;
+    W.sky.hemiI = hemi.intensity;
+    W.sky.fillI = fill.intensity;
     W.sky.hour = hour;
     W.sky.weather = weather;
 

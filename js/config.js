@@ -3,7 +3,36 @@
 // ─────────────────────────────────────────────────────────────
 
 export const SAVE_KEY = 'survival_island_3d_save_v2';
+export const SCHEMA_VERSION = 3;   // V0.6: schemaVersion 도입 (1=구세이브, 2=식수 분리, 3=난이도·품질·수면/배탈)
 export const DAY_SECONDS = 420; // 하루(24시간) = 실제 7분 (1게임시간 = 17.5초)
+
+// ─────────────────────────────────────────────────────────────
+//  V0.6 난이도 — 중앙 설정 (새 게임·설정에서 선택, 기본 보통)
+//  decay: 포만감·수분·체온 등 생존 소모 배율 · contam: 연못/오염된 물 배탈 확률
+//  raid: 밤 멧돼지 습격 확률 가감 · heal: 수면·휴식 회복 배율
+// ─────────────────────────────────────────────────────────────
+export const DIFFICULTIES = {
+  easy:   { key: 'easy',   name: '쉬움',   desc: '생존 소모 -25% · 배탈 위험 10% · 멧돼지 습격 -15% · 회복 +15%', decay: 0.75, contam: 0.10, raid: -0.15, heal: 1.15 },
+  normal: { key: 'normal', name: '보통',   desc: '기본 생존 소모 · 배탈 위험 30% · 기본 멧돼지 습격 확률',           decay: 1.00, contam: 0.30, raid:  0.00, heal: 1.00 },
+  hard:   { key: 'hard',   name: '어려움', desc: '생존 소모 +30% · 배탈 위험 45% · 멧돼지 습격 +15% · 회복 -15%', decay: 1.30, contam: 0.45, raid:  0.15, heal: 0.85 },
+};
+export const DIFFICULTY_ORDER = ['easy', 'normal', 'hard'];
+
+// ─────────────────────────────────────────────────────────────
+//  V0.6 배탈(오염된 물) · 수면 규칙 · 자원 재생 · 그래픽 품질
+// ─────────────────────────────────────────────────────────────
+export const ILLNESS = { diarrheaHours: 10, thirstMult: 1.8, hungerMult: 1.4, healthDrain: 0.05, staminaRegenMult: 0.5 };
+export const SLEEP = { fromHour: 19, toHour: 5, cooldownHours: 8, fatigueStamina: 15 };
+export const RESPAWN = { logDays: 2, rockDays: 2 };
+export const QUALITY = {
+  low:    { key: 'low',    name: '저', desc: '그림자 끄기 · 해상도 0.75 · 풀숲 40%', pixelRatio: 0.75, shadows: false, shadowSize: 512,  grassPct: 0.40, particlePct: 0.6 },
+  medium: { key: 'medium', name: '중', desc: '그림자 간소화(1024) · 해상도 1.5 · 기본 식생', pixelRatio: 1.5, shadows: true, shadowSize: 1024, grassPct: 0.75, particlePct: 0.85 },
+  high:   { key: 'high',   name: '고', desc: '그림자 정밀(2048) · 해상도 2.0 · 풍부한 식생', pixelRatio: 2.0, shadows: true, shadowSize: 2048, grassPct: 1.00, particlePct: 1.0 },
+};
+export const QUALITY_ORDER = ['low', 'medium', 'high'];
+
+// 절대 게임 시간(일*24+시) — 배탈·수면 쿨다운 계산용
+export function absHour(s) { return ((s.day || 1) - 1) * 24 + ((s.hour || 0) % 24); }
 
 export const POND = { x: 1.5, z: -7.2, r: 4.4, waterY: 1.5, bedY: 0.85 };
 export const START = { x: 2.0, z: 12.2 };
@@ -110,7 +139,9 @@ export const ITEM_META = {
   fish:       { name: '생선',   icon: 'fish',   food: { hunger: 16, thirst: 0,  sanity: 2, stamina: 6 } },
   cookedFish: { name: '구운 생선', icon: 'cookedFish', food: { hunger: 38, thirst: 0, sanity: 8, health: 10, stamina: 14 } },
   canned:     { name: '통조림', icon: 'canned', food: { hunger: 30, thirst: 4,  sanity: 5, stamina: 12 } },
-  water:      { name: '물',     icon: 'water',  food: { thirst: 34, stamina: 4 } },
+  // V0.6 식수 분리 — 물(연못 등 오염 가능성 있는 물) / 정수된 물(끓임·빗물 수집기·표류물)
+  water:          { name: '물',     icon: 'water',  food: { thirst: 34, stamina: 4 }, raw: true, contamRisk: true, desc: '연못 물 — 그냥 마시면 배탈 위험이 있어요. 모닥불에서 끓이면 정수된 물이 돼요' },
+  purifiedWater:  { name: '정수된 물', icon: 'purifiedWater', food: { thirst: 38, stamina: 5, health: 2 }, desc: '끓이거나 빗물 수집기에서 받은 깨끗한 물 — 배탈 위험 없음' },
   bamboo:     { name: '대나무', icon: 'bamboo' },
   meat:       { name: '멧돼지 고기', icon: 'meat' }, // 날고기 — 모닥불에 구워야 해요
   cookedMeat: { name: '구운 고기',  icon: 'cookedMeat', food: { hunger: 52, health: 16, sanity: 8, stamina: 20 } },
@@ -137,7 +168,7 @@ export const BUILDINGS = {
   },
   collector: {
     name: '빗물 수집기', icon: 'collector', radius: 1.5,
-    desc: '매일 아침 물을 모아 두는 수집기',
+    desc: '매일 아침 깨끗한 빗물(정수된 물)을 모아 두는 수집기',
     cost: { wood: 6, leaf: 4, cloth: 1 },
     action: '물 받기',
   },
@@ -178,7 +209,7 @@ export const RECIPES = [
   { id: 'torch',    name: '횃불',    icon: 'torch',  out: { tool: 'torch' },  cost: { wood: 1, fiber: 2 }, needsBench: false, desc: '밤길을 밝히고 멧돼지를 쫓아요 — 횃불을 흔들면 겁을 먹고 달아나요' },
   { id: 'axe',      name: '돌도끼',  icon: 'axe',    out: { tool: 'axe' },    cost: { wood: 2, stone: 2, fiber: 1 }, needsBench: true, desc: '벌목 최속 — 통나무를 두 번에 베고(맨손 3번) 목재 2배 · 채석도 1.5타 · 바위·야자도 빨라져요' },
   { id: 'spear',    name: '창',      icon: 'spear',  out: { tool: 'spear' },  cost: { wood: 2, stone: 1, rope: 1 }, needsBench: true, desc: '바위를 한 번에 돌 2개로 캐요 · 멧돼지 격퇴와 사냥에 강해요' },
-  { id: 'rod',      name: '낚싯대',  icon: 'rod',    out: { tool: 'rod' },    cost: { wood: 2, rope: 2 }, needsBench: true, desc: '연못에서 낚싯대를 던져 물고기를 낚아요' },
+  { id: 'rod',      name: '낚싯대',  icon: 'rod',    out: { tool: 'rod' },    cost: { wood: 2, rope: 2 }, needsBench: true, desc: '연못·바닷가에서 낚시해요 — 찌가 흔들릴 때 한 번 더 누르면 보너스!' },
 ];
 
 // ─────────────────────────────────────────────────────────────
@@ -539,7 +570,14 @@ export function newState() {
     weather: 'sunny',
     stats: { health: 100, hunger: 82, thirst: 74, stamina: 100, warmth: 78, sanity: 86 },
     // V0.4 밸런스: 시작 자원을 줄였다 (열매 1 · 야자 1 · 물 0) — 생존 압박을 위해
-    inv: { wood: 0, stone: 0, leaf: 0, fiber: 0, rope: 0, cloth: 0, berry: 1, coconut: 1, fish: 0, cookedFish: 0, canned: 0, water: 0, bamboo: 0, meat: 0, cookedMeat: 0 },
+    inv: { wood: 0, stone: 0, leaf: 0, fiber: 0, rope: 0, cloth: 0, berry: 1, coconut: 1, fish: 0, cookedFish: 0, canned: 0, water: 0, purifiedWater: 0, bamboo: 0, meat: 0, cookedMeat: 0 },
+    schemaVersion: SCHEMA_VERSION,
+    // ── V0.6 (기존 V0.5 세이브에는 없음 → 기본값으로 채워진다) ──
+    difficulty: 'normal',
+    difficultyLog: [],
+    illness: { diarrheaUntil: 0 },   // 이 절대 게임시간(일*24+시)까지 배탈
+    sleep: { lastAt: -999, lastNightKey: 0 },
+    settings: { quality: 'medium', hudCollapsed: false },
     tools: { axe: false, spear: false, rod: false, torch: false },
     equipped: null,
     equippedAt: 0,
@@ -570,9 +608,29 @@ export function newState() {
   };
 }
 
+// ─────────────────────────────────────────────────────────────
+//  V0.6 schemaVersion 마이그레이션
+//   v1(구세이브: schemaVersion 없음) → v2: 기존 '물'은 빗물 수집기·표류물에서 온 안전한 물이었으므로 '정수된 물'로 이관
+//   v2 → v3: 난이도·품질·배탈·수면 기본값 추가 (sanitizeState에서 채움)
+// ─────────────────────────────────────────────────────────────
+export function migrateState(raw) {
+  if (!raw || typeof raw !== 'object' || raw.ver !== 2) return null;
+  const s = { ...raw };
+  const from = Math.max(1, Math.min(SCHEMA_VERSION, Math.floor(Number(raw.schemaVersion) || 1)));
+  if (from < 2) {
+    const inv0 = (raw.inv && typeof raw.inv === 'object') ? raw.inv : {};
+    const safe = Math.max(0, Math.floor(Number(inv0.water) || 0));
+    s.inv = { ...inv0, purifiedWater: (Math.floor(Number(inv0.purifiedWater) || 0)) + safe, water: 0 };
+  }
+  s.schemaVersion = SCHEMA_VERSION;
+  return s;
+}
+
 // 세이브가 유효한 모양인지 가볍게 검사
 export function sanitizeState(s) {
   if (!s || typeof s !== 'object' || s.ver !== 2) return null;
+  s = migrateState(s);
+  if (!s) return null;
   const base = newState();
   try {
     const out = { ...base, ...s };
@@ -632,8 +690,71 @@ export function sanitizeState(s) {
     for (const k of Object.keys(out.statsLife)) out.statsLife[k] = Math.max(0, Math.floor(Number(out.statsLife[k]) || 0));
     for (const k of Object.keys(out.stats)) out.stats[k] = clamp(Number(out.stats[k]) || 0, 0, 100);
     for (const k of Object.keys(out.inv)) out.inv[k] = Math.max(0, Math.floor(Number(out.inv[k]) || 0));
+    // ── V0.6: 난이도 · 배탈 · 수면 · 그래픽 품질 정상화 ──
+    out.difficulty = DIFFICULTIES[s.difficulty] ? s.difficulty : 'normal';
+    out.difficultyLog = Array.isArray(s.difficultyLog) ? s.difficultyLog.slice(-50)
+      .filter(x => x && DIFFICULTIES[x.from] && DIFFICULTIES[x.to])
+      .map(x => ({ day: Math.max(1, Math.floor(Number(x.day) || 1)), from: x.from, to: x.to })) : [];
+    const ill = (s.illness && typeof s.illness === 'object') ? s.illness : {};
+    out.illness = { diarrheaUntil: Math.max(0, Number(ill.diarrheaUntil) || 0) };
+    const slp = (s.sleep && typeof s.sleep === 'object') ? s.sleep : {};
+    out.sleep = {
+      lastAt: Number.isFinite(Number(slp.lastAt)) ? Number(slp.lastAt) : -999,
+      lastNightKey: Math.max(0, Math.floor(Number(slp.lastNightKey) || 0)),
+    };
+    const stg = (s.settings && typeof s.settings === 'object') ? s.settings : {};
+    out.settings = {
+      quality: QUALITY[stg.quality] ? stg.quality : 'medium',
+      hudCollapsed: !!stg.hudCollapsed,
+    };
+    out.schemaVersion = SCHEMA_VERSION;
     return out;
   } catch (e) {
     return null;
   }
+}
+
+// V0.6: JSON 내보내기용 — 저장과 같은 모양의 문자열
+export function exportStateText(state) {
+  return JSON.stringify({ ...state, schemaVersion: SCHEMA_VERSION, exportedAt: Date.now() }, null, 1);
+}
+
+// V0.6: JSON 가져오기 검증 — 형식·버전·값 범위를 검사하고, 잘못된 파일은 덮어쓰지 않는다
+// 반환: { ok: true, state } 또는 { ok: false, reason }
+export function validateImport(text) {
+  const bad = reason => ({ ok: false, reason });
+  if (typeof text !== 'string' || !text.trim()) return bad('파일이 비어 있어요');
+  if (text.length > 2_000_000) return bad('파일이 너무 커요');
+  let raw;
+  try { raw = JSON.parse(text); } catch (e) { return bad('JSON 형식이 올바르지 않아요'); }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('저장 파일 형식이 아니에요');
+  if (raw.ver !== 2) return bad('지원하지 않는 저장 파일(ver)이에요');
+  if (raw.schemaVersion !== undefined) {
+    const sv = Number(raw.schemaVersion);
+    if (!Number.isInteger(sv) || sv < 1 || sv > SCHEMA_VERSION) return bad(`지원하지 않는 저장 버전(schemaVersion ${raw.schemaVersion})이에요`);
+  }
+  if (typeof raw.day !== 'number' || !Number.isFinite(raw.day) || raw.day < 1 || raw.day > 99999) return bad('날짜(day) 값이 올바르지 않아요');
+  if (typeof raw.hour !== 'number' || !Number.isFinite(raw.hour) || raw.hour < 0 || raw.hour > 24) return bad('시간(hour) 값이 올바르지 않아요');
+  if (!raw.stats || typeof raw.stats !== 'object' || Array.isArray(raw.stats)) return bad('생존 수치(stats)가 없어요');
+  for (const k of ['health', 'hunger', 'thirst', 'stamina', 'warmth', 'sanity']) {
+    const v = raw.stats[k];
+    if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100)) return bad(`생존 수치(${k})가 0~100 범위를 벗어났어요`);
+  }
+  if (!raw.inv || typeof raw.inv !== 'object' || Array.isArray(raw.inv)) return bad('가방 데이터(inv)가 없어요');
+  for (const [k, v] of Object.entries(raw.inv)) {
+    if (!ITEM_META[k]) continue;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 99999) return bad(`가방 수량(${k})이 올바르지 않아요`);
+  }
+  if (!raw.hero || typeof raw.hero !== 'object' || !Number.isFinite(raw.hero.x) || !Number.isFinite(raw.hero.z)) return bad('캐릭터 위치(hero)가 올바르지 않아요');
+  if (Math.abs(raw.hero.x) > 60 || Math.abs(raw.hero.z) > 60) return bad('캐릭터 위치가 섬 밖이에요');
+  if (raw.buildings !== undefined) {
+    if (!Array.isArray(raw.buildings)) return bad('건물 목록(buildings) 형식이 올바르지 않아요');
+    for (const b of raw.buildings) {
+      if (!b || typeof b !== 'object' || !BUILDINGS[b.type]) return bad('알 수 없는 건물이 들어 있어요');
+      if (!Number.isFinite(Number(b.x)) || !Number.isFinite(Number(b.z))) return bad('건물 위치가 올바르지 않아요');
+    }
+  }
+  const st = sanitizeState(raw);
+  if (!st) return bad('저장 데이터를 해석할 수 없어요');
+  return { ok: true, state: st };
 }

@@ -110,7 +110,7 @@ async function runDesktop() {
 
   // ── 버전 · V0.4.1 가드 ──
   R.version.app = await ev(page, () => __island.version);
-  ok('version is 0.5.0', R.version.app === '0.5.0', R.version.app);
+  ok('version is 0.5.0 or later (V0.6 builds on V0.5)', /^0\.(5|6)\.\d+$/.test(R.version.app), R.version.app);
   const wordHits = [];
   const scan = async (where) => {
     const t = await ev(page, () => document.getElementById('app').innerText + ' ' + [...document.querySelectorAll('.toast')].map(x => x.textContent).join(' '));
@@ -139,7 +139,7 @@ async function runDesktop() {
   {
     const m = await modalText(page); R.menuText = m.body;
     if ((m.title + m.body).includes('해금')) wordHits.push('menu');
-    ok('menu shows V0.5 version', m.body.includes('V0.5') && m.body.includes('새로 열리는 것'), m.body.slice(-260));
+    ok('menu shows current V0.5+ version', (m.body.includes('V' + R.version.app.replace(/\.0$/, '')) || m.body.includes('V' + R.version.app)) && m.body.includes('새로 열리는 것'), m.body.slice(-260));
     await page.click('[data-act="open-stage"]'); await page.waitForTimeout(250);
     const s = await modalText(page); if ((s.title + s.body).includes('해금')) wordHits.push('stage');
   }
@@ -563,7 +563,7 @@ async function runMobile() {
   const touch = async (type, x, y) => client.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
 
   M.version = await ev(page, () => __island.version);
-  ok('mobile version 0.5.0', M.version === '0.5.0', M.version);
+  ok('mobile version 0.5.0 or later', /^0\.(5|6)\.\d+$/.test(M.version), M.version);
   M.look = await ev(page, () => __island.heroLook);
   ok('mobile starts castaway & empty-handed', M.look.outfit === 'castaway' && M.look.heldTools.length === 0, M.look);
   M.fpsFresh = await ev(page, () => new Promise(res => { let n = 0; const t0 = performance.now(); (function f() { n++; performance.now() - t0 < 2000 ? requestAnimationFrame(f) : res(Math.round(n / 2)); })(); }));

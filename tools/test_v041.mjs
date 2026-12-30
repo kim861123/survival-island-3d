@@ -44,7 +44,7 @@ async function runDesktop() {
   const log = (...a) => console.log('[D]', ...a);
 
   R.version = await ev(page, () => __island.version);
-  ok('version is 0.4.1 or later (V0.5 builds on V0.4.1)', /^0\.(4\.1|5\.\d+)$/.test(R.version), R.version);
+  ok('version is 0.4.1 or later (V0.5/V0.6 build on V0.4.1)', /^0\.(4\.1|5\.\d+|6\.\d+)$/.test(R.version), R.version);
 
   // ── ③ 자원 노드 수 ──
   R.nodes = await ev(page, () => __island.nodeSummary);
@@ -117,7 +117,8 @@ async function runDesktop() {
   log('stage1', JSON.stringify(R.stage1));
   ok('stage up toast says 이제 텃밭을 지을 수 있어요 (no 해금)', R.stage1.toasts.some(t => t.includes('이제 텃밭을 지을 수 있어요')) && !R.stage1.toasts.some(t => t.includes('해금')), R.stage1.toasts);
   if (R.stage1.toasts.some(t => t.includes('해금'))) wordHits.push('stage1-toast');
-  ok('Lv.2 survivor switches to explorer outfit', R.stage1.stage.index === 1 && R.stage1.look.outfit === 'explorer' && R.stage1.look.pack === true && R.stage1.look.headband === true && R.stage1.look.shoes === true && R.stage1.look.barefoot === false && R.stage1.look.shirt === '#ece4cf', R.stage1.look);
+  // V0.6 변경: Lv.1~2는 표류자 복장 유지, Lv.3 탐험가부터 탐험가 복장
+  ok('Lv.2 survivor keeps castaway outfit (V0.6 outfit moves to Lv.3)', R.stage1.stage.index === 1 && R.stage1.look.outfit === 'castaway' && R.stage1.look.pack === false && R.stage1.look.headband === false && R.stage1.look.shoes === false && R.stage1.look.barefoot === true && R.stage1.look.shirt === '#b6ab97', R.stage1.look);
   await page.waitForTimeout(500);
   await shoot(page, 'v041_desktop_explorer_lv2.png');
   R.look1 = R.stage1.look;
@@ -130,9 +131,10 @@ async function runDesktop() {
     __island.checkStage();
   });
   await page.waitForTimeout(600);
-  R.stage3 = await ev(page, () => ({ stage: __island.stage, toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent) }));
+  R.stage3 = await ev(page, () => ({ stage: __island.stage, look: __island.heroLook, toasts: [...document.querySelectorAll('.toast')].map(t => t.textContent) }));
   log('stage3', JSON.stringify(R.stage3));
   ok('Lv.4 pioneer toast says 이 섬에 남기로 결심할 수 있어요 (no crash, no 해금)', R.stage3.stage.index === 3 && R.stage3.toasts.some(t => t.includes('이 섬에 남기로 결심할 수 있어요')) && !R.stage3.toasts.some(t => t.includes('해금')), R.stage3);
+  ok('Lv.3+ explorer switches to explorer outfit (V0.6)', R.stage3.look.outfit === 'explorer' && R.stage3.look.pack === true && R.stage3.look.headband === true && R.stage3.look.shoes === true && R.stage3.look.barefoot === false && R.stage3.look.shirt === '#ece4cf', R.stage3.look);
   if (R.stage3.toasts.some(t => t.includes('해금'))) wordHits.push('stage3-toast');
   // 성장 단계 모달에도 '열리는 것'이 '해금' 대신
   await page.click('#stage-chip'); await waitModal(page); await page.waitForTimeout(250);
@@ -153,12 +155,24 @@ async function runDesktop() {
   ok('unequipping returns to truly empty hands (no stick)', R.lookEmpty.tool === null && R.lookEmpty.heldTools.length === 0, R.lookEmpty);
 
   // ── 세이브 로드 시 복장 적용 ──
-  await ev(page, () => { __island.state.stage = 1; __island.save(); });
+  // V0.6: Lv.2로 로드해도 표류자 복장 — 자동 승급을 막기 위해 탐험가 조건(쉼터·작업대·도끼·창·수집기)을 비운 상태로 저장
+  await ev(page, () => {
+    const s = __island.state;
+    s.buildings = s.buildings.filter(b => !['shelter', 'workbench', 'collector'].includes(b.type));
+    s.tools = { axe: false, spear: false, rod: false, torch: false };
+    s.stage = 1; __island.save();
+  });
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => window.__island && window.__island.ready, null, { timeout: 90000 });
   await page.waitForTimeout(900);
   R.lookReload = await ev(page, () => __island.heroLook);
-  ok('saved stage 1 loads with explorer outfit', R.lookReload.outfit === 'explorer' && R.lookReload.pack === true, R.lookReload);
+  ok('saved stage 2 (index 1) loads with castaway outfit (V0.6)', R.lookReload.stage === 1 && R.lookReload.outfit === 'castaway' && R.lookReload.pack === false, R.lookReload);
+  await ev(page, () => { __island.state.stage = 3; __island.save(); });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => window.__island && window.__island.ready, null, { timeout: 90000 });
+  await page.waitForTimeout(900);
+  R.lookReload3 = await ev(page, () => __island.heroLook);
+  ok('saved stage 3 loads with explorer outfit (V0.6)', R.lookReload3.outfit === 'explorer' && R.lookReload3.pack === true, R.lookReload3);
 
   // ── ④ 클릭 후 AudioContext state ──
   await page.click('#scene', { position: { x: 640, y: 300 } });

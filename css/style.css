@@ -176,6 +176,12 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
 
 /* ── 우하단 행동/메뉴 버튼 ── */
 #actions { position: absolute; right: 18px; bottom: 18px; z-index: 20; display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
+#btn-scoop {
+  display: flex; align-items: center; gap: 4px; padding: 5px 12px 4px 8px; border-radius: 999px;
+  font-size: 13.5px; white-space: nowrap; color: #e8fbff;
+}
+#btn-scoop .ic { width: 17px; height: 17px; }
+#btn-scoop:active { transform: translateY(1px); }
 #action-hint {
   display: flex; align-items: center; gap: 5px; padding: 5px 12px 4px 8px; border-radius: 999px;
   font-size: 13.5px; white-space: nowrap; border-radius: 12px;
@@ -353,6 +359,29 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
 }
 #threat-chip.hidden { display: none !important; }
 @keyframes threatPulse { from { box-shadow: 0 0 0 0 rgba(255,90,60,.0); } to { box-shadow: 0 0 10px 2px rgba(255,90,60,.9); } }
+#debuff-chip {
+  display: inline-flex; align-items: center; gap: 3px; padding: 1px 8px 0 6px; border-radius: 999px;
+  background: linear-gradient(180deg, #9ad85a, #5e9a2a); border: 1.5px solid #e6ffc4; color: #16310a;
+  font-size: 12px; letter-spacing: -.2px; text-shadow: none;
+}
+#debuff-chip.hidden { display: none !important; }
+
+/* ── V0.6: 모바일 HUD 접기 토글 (모바일에서만 표시) ── */
+#hud-toggle { display: none; position: absolute; z-index: 11; color: #ffe2a8; }
+#hud-toggle .ic { width: 18px; height: 18px; transition: transform .18s ease; }
+body.hud-collapsed #hud-toggle .ic { transform: rotate(180deg); }
+body.hud-collapsed #stats, body.hud-collapsed #goal-card { display: none !important; }
+
+/* ── V0.6: 설정 모달 세그먼트 버튼 (난이도 · 그래픽 품질) ── */
+.seg-row { display: flex; gap: 6px; margin: 2px 0 5px; }
+.seg-btn {
+  flex: 1; padding: 7px 4px 6px; border-radius: 11px; font-size: 13.5px;
+  background: rgba(0,0,0,.28); border: 1.5px solid rgba(255,215,140,.3); color: #f2dcb6;
+  touch-action: manipulation;
+}
+.seg-btn.on { background: linear-gradient(180deg, #f6d089, #d9933f); color: #4a2a0c; border-color: #7a4a1a; box-shadow: 0 2px 0 #5a3512, inset 0 1px 0 rgba(255,255,255,.5); text-shadow: none; }
+.seg-btn:active { transform: translateY(1px); }
+.opt-btn.reco { border-color: rgba(255,225,120,.6); }
 
 #stage-chip {
   display: flex; align-items: center; gap: 5px; width: 100%; text-align: left;
@@ -396,6 +425,12 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
 @media (max-width: 720px) {
   #logo { display: none; }
   #hud-tl { top: calc(42px + env(safe-area-inset-top)); left: 8px; width: 158px; }
+  #hud-toggle {
+    display: grid; place-items: center;
+    top: calc(42px + env(safe-area-inset-top)); left: 170px;
+    width: 34px; height: 34px; border-radius: 50%;
+  }
+  #hud-toggle .ic { width: 17px; height: 17px; }
   #stats { padding: 6px 7px 5px; gap: 3px; border-radius: 12px; border-width: 1.5px; }
   .stat { height: 17px; gap: 4px; }
   .stat .ic { width: 14px; height: 14px; }
@@ -439,6 +474,8 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
   .slot .cnt { font-size: 12px; right: 3px; bottom: 0; }
 
   #actions { right: 8px; bottom: calc(68px + env(safe-area-inset-bottom)); gap: 6px; }
+  #btn-scoop { padding: 4px 10px 3px 7px; font-size: 11.5px; border-width: 1.5px; }
+  #btn-scoop .ic { width: 14px; height: 14px; }
   #action-hint { padding: 3px 9px 2px 6px; font-size: 11.5px; border-width: 1.5px; }
   #action-hint .ic { width: 14px; height: 14px; }
   #btn-action { width: 76px; height: 76px; border-width: 2.5px; }
@@ -465,8 +502,16 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
   .tag { font-size: 10px; padding: 1px 6px 1px 4px; gap: 2px; }
   .tag .ic { width: 13px; height: 13px; }
 
-  #modal-backdrop { align-items: flex-end; padding: 0; }
-  #modal { width: 100%; max-height: 76vh; border-radius: 20px 20px 0 0; padding: 10px 13px calc(14px + env(safe-area-inset-bottom)); border-bottom: none; }
+  /* V0.6: 아이폰 크롬 하단 툴바에 모달 하단이 잘리지 않도록 — 앱 높이(--app-h) 기준 + 안전영역 + 넉넉한 하단 여백 */
+  #modal-backdrop { align-items: flex-end; padding: 0 0 env(safe-area-inset-bottom, 0px); }
+  #modal {
+    width: 100%;
+    max-height: calc(var(--app-h, 100vh) - 14px - env(safe-area-inset-top, 0px));
+    border-radius: 20px 20px 0 0;
+    padding: 10px 13px calc(34px + env(safe-area-inset-bottom, 0px));
+    border-bottom: none;
+  }
+  #modal-body { padding-bottom: 6px; }
   #modal-head { top: -10px; padding-top: 2px; }
   #modal-title { font-size: 19px; }
   .ev-hero { padding: 8px 9px; gap: 8px; }
@@ -513,9 +558,69 @@ button { font-family: inherit; color: inherit; border: none; background: none; c
 .ev-result-box p { margin: 0; font-size: 15px; line-height: 1.55; color: #fbefd8; }
 .ev-ok { display: block; width: 100%; padding: 11px 12px 10px; font-size: 15.5px; margin-top: 4px; }
 
-/* 아주 낮은 화면(가로 모드 등) 보정 */
+/* 아주 낮은 화면(가로 모드 등) 보정 — V0.6: 핫바·조이스틱·행동버튼 겹침/잘림 방지 */
 @media (max-height: 520px) {
-  #goal-card { display: none; }
-  #joystick { bottom: 10px; }
-  #actions { bottom: 10px; }
+  #goal-card { display: none !important; }
+  #hud-toggle { display: none !important; }
+  body.hud-collapsed #stats { display: flex !important; }
+  #logo { display: none !important; }
+  #hud-tl { top: calc(4px + env(safe-area-inset-top)); left: 6px; width: 136px; }
+  #stats { padding: 4px 6px 3px; gap: 2px; border-radius: 10px; border-width: 1.5px; }
+  .stat { height: 13px; gap: 3px; }
+  .stat .ic { width: 12px; height: 12px; }
+  .s-label { width: 32px; font-size: 9px; letter-spacing: -.4px; }
+  .bar { height: 6px; }
+  .fill::after { display: none; }
+  .s-val { width: 18px; font-size: 9.5px; }
+
+  #topbar { top: calc(4px + env(safe-area-inset-top)); }
+  #clock { padding: 2px 9px 1px; font-size: 10.5px; gap: 3px; border-width: 1.5px; }
+  #clock .ic { width: 13px; height: 13px; }
+  #day-label { font-size: 13px; }
+  #time-label { font-size: 11px; }
+  #threat-chip { font-size: 9px; padding: 0 5px; }
+  #debuff-chip { font-size: 9px; padding: 0 5px; }
+
+  #hud-tr { top: calc(4px + env(safe-area-inset-top)); right: 6px; gap: 3px; }
+  #minimap-wrap { width: 74px; height: 74px; border-width: 2.5px; }
+  #mini-n { font-size: 8px; }
+  .round-mini { width: 26px; height: 26px; font-size: 13px; border-width: 1.5px; }
+  .round-mini .ic { width: 14px; height: 14px; }
+
+  #joystick { left: 8px; bottom: calc(4px + env(safe-area-inset-bottom)); }
+  #joy-base { width: 84px; height: 84px; }
+  #joy-knob { width: 38px; height: 38px; margin: -19px 0 0 -19px; }
+
+  #actions { right: 8px; bottom: calc(4px + env(safe-area-inset-bottom)); gap: 3px; }
+  #action-hint { padding: 2px 7px 1px 5px; font-size: 9.5px; border-width: 1.5px; }
+  #action-hint .ic { width: 11px; height: 11px; }
+  #btn-scoop { padding: 2px 7px 1px 5px; font-size: 9.5px; border-width: 1.5px; }
+  #btn-action { width: 56px; height: 56px; border-width: 2px; }
+  #btn-action .ic { width: 22px; height: 22px; }
+  #btn-action span { font-size: 9px; letter-spacing: .5px; }
+  #menu-btns { gap: 3px; }
+  .mbtn { width: 36px; height: 36px; border-radius: 9px; border-width: 1.5px; }
+  .mbtn .ic { width: 17px; height: 17px; }
+  .mbtn span { font-size: 8px; letter-spacing: -.3px; }
+
+  #hotbar {
+    left: 50%; right: auto; transform: translateX(-50%); bottom: calc(3px + env(safe-area-inset-bottom));
+    width: auto; max-width: calc(100vw - 220px); gap: 2px; padding: 2px 3px; border-radius: 10px;
+    justify-content: center; border-width: 1.5px;
+  }
+  .slot { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 6px; border-width: 1.5px; }
+  .slot .ic { width: 19px; height: 19px; margin-top: 0; }
+  .slot .key { display: none; }
+  .slot .cnt { font-size: 9px; right: 2px; bottom: 0; }
+  .slot.on { transform: translateY(-2px); }
+
+  #gains { bottom: calc(40px + env(safe-area-inset-bottom)); max-width: 56vw; }
+  .gain { font-size: 10px; padding: 1px 5px 1px 3px; }
+  #place-bar { bottom: calc(42px + env(safe-area-inset-bottom)); }
+  #toasts { top: calc(40px + env(safe-area-inset-top)); max-width: 50vw; }
+  .toast { font-size: 10.5px; padding: 3px 8px 2px; }
+  .tag { font-size: 9px; padding: 1px 5px 1px 3px; }
+  #modal { max-height: calc(var(--app-h, 100vh) - 8px); border-radius: 16px 16px 0 0; }
+  #modal-backdrop { align-items: flex-end; justify-content: center; padding: 0 0 env(safe-area-inset-bottom, 0px); }
+  #modal { width: min(560px, 100%); padding: 8px 13px calc(30px + env(safe-area-inset-bottom, 0px)); }
 }

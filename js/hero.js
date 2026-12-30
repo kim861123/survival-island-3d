@@ -31,8 +31,9 @@ export function createHero() {
   // 복장 부품 — setStage()에서 한 번에 갈아 끼운다
   const shirtMeshes = [];     // 셔츠(티셔츠) 메시: 표류자=SHIRT_OLD, 탐험가=SHIRT
   const shortsMeshes = [];    // 반바지 메시: 표류자=SHORTS_OLD, 탐험가=SHORTS
-  const explorerOnly = [];    // Lv.2 생존자부터 보이는 탐험가 장비(배낭·머리띠·허리띠·신발·양말·팔 토시)
-  const castawayOnly = [];    // Lv.1 표류자 전용(맨발·기운 천·찢어진 자락·허리 밧줄)
+  // V0.4.1: 복장 부품 — Lv.1~2 표류자(낡은 티셔츠·맨발·배낭 없음) / Lv.3 탐험가 이상(탐험가 장비)
+  const explorerOnly = [];    // V0.6: Lv.3 탐험가부터 보이는 장비(배낭·머리띠·허리띠·신발·양말·팔 토시)
+  const castawayOnly = [];    // V0.6: Lv.1~2 표류자 전용(맨발·기운 천·찢어진 자락·허리 밧줄)
   const shoeMeshes = [];      // 신발(탐험가)
   const bareMeshes = [];      // 맨발(표류자)
   const LEATHER = std(0x8d5a2c);
@@ -481,6 +482,7 @@ export function createHero() {
     castT: 0,
     equipT: 0,
     stage: 0,          // V0.4.1: 성장 단계 (0 = Lv.1 표류자)
+    bite: false,       // V0.6: 입질 순간 — 찌가 쫄깃쫄깃 흔들린다
   };
 
   // V0.4.1: 맨손이면 손에 아무것도 들지 않은 진짜 빈손
@@ -490,16 +492,16 @@ export function createHero() {
     if (next !== state.tool) state.equipT = next ? EQUIP_DUR : 0;
     state.tool = next;
     for (const k of Object.keys(tools)) tools[k].visible = state.tool ? (k === state.tool) : false;
-    if (state.tool !== 'rod') { state.fishing = false; state.castT = 0; castGroup.visible = false; }
+    if (state.tool !== 'rod') { state.fishing = false; state.castT = 0; state.bite = false; castGroup.visible = false; }
     tools.rod.userData.hang.visible = !(state.fishing && state.tool === 'rod');
   }
   setTool(null);
 
-  // V0.4.1: 성장 단계별 복장 — Lv.1 표류자(낡은 티셔츠·맨발·배낭 없음) / Lv.2 생존자 이상(탐험가 복장)
+  // V0.4.1: 성장 단계별 복장 — V0.6: Lv.1~2 표류자 유지 / Lv.3 탐험가부터 탐험가 복장
   function setStage(stage) {
     const s = Math.max(0, Math.floor(Number(stage) || 0));
     state.stage = s;
-    const castaway = s < 1;
+    const castaway = s < 2;
     for (const m of shirtMeshes) m.material = castaway ? SHIRT_OLD : SHIRT;
     for (const m of shortsMeshes) m.material = castaway ? SHORTS_OLD : SHORTS;
     for (const o of explorerOnly) o.visible = !castaway;
@@ -510,7 +512,7 @@ export function createHero() {
   function getLook() {
     return {
       stage: state.stage,
-      outfit: state.stage < 1 ? 'castaway' : 'explorer',
+      outfit: state.stage < 2 ? 'castaway' : 'explorer',
       pack: pack.visible,
       headband: band.visible,
       shoes: shoeMeshes.length ? shoeMeshes[0].visible : false,
@@ -551,6 +553,7 @@ export function createHero() {
       castT: +state.castT.toFixed(3),
       castDur: CAST_DUR,
       castVisible: castGroup.visible,
+      bite: state.bite,
       bobber: castGroup.visible ? { x: +castBob.position.x.toFixed(2), y: +castBob.position.y.toFixed(2), z: +castBob.position.z.toFixed(2) } : null,
       torch: state.tool === 'torch' ? { intensity: +tools.torch.userData.light.intensity.toFixed(1), embers: tools.torch.userData.embers.length } : null,
       hold: poseHold ? { style: poseHold.style, p: poseHold.p } : null,
@@ -736,6 +739,9 @@ export function createHero() {
           tmpTip.y + (ty - tmpTip.y) * f + Math.sin(f * Math.PI) * 0.7,
           tmpTip.z + (tz - tmpTip.z) * f
         );
+      } else if (state.bite) {
+        // V0.6 입질: 찌가 빠르게 쫄깃쫄깃 흔들리며 물속으로 톡톡 당겨진다
+        castBob.position.set(tx + Math.sin(t * 41) * 0.05, ty - 0.05 + Math.sin(t * 33) * 0.07, tz + Math.cos(t * 37) * 0.05);
       } else {
         castBob.position.set(tx, ty + Math.sin(t * 4.2) * 0.045, tz + Math.sin(t * 1.7) * 0.04);
       }
@@ -761,8 +767,9 @@ export function createHero() {
   function setFishing(on) {
     state.fishing = !!on && state.tool === 'rod';
     if (state.fishing) { state.fishingTime = 0; state.castT = 0; }
-    else { state.castT = 0; castGroup.visible = false; }
+    else { state.castT = 0; castGroup.visible = false; state.bite = false; }
   }
+  function setBite(on) { state.bite = !!on; }
 
-  return { root, body, head, armL, armR, legL, legR, tools, state, setTool, setStage, getLook, getToolStats, getMotion, holdPose, startAction, update, setYaw, setFishing };
+  return { root, body, head, armL, armR, legL, legR, tools, state, setTool, setStage, getLook, getToolStats, getMotion, holdPose, startAction, update, setYaw, setFishing, setBite };
 }
