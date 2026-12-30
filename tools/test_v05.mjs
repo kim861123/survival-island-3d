@@ -332,7 +332,7 @@ async function runDesktop() {
   await waitFor(page, () => __island.buildingTypes.includes('campfire'), 8000);
   await page.waitForTimeout(200);
   await shoot(page, 'v05_desktop_build_dust.png');
-  await waitFor(page, () => __island.fxStats.counters.buildSparkle >= 1, 8000).catch(() => {});
+  await waitFor(page, () => __island.fxStats.counters.buildSparkle >= 1, 20000).catch(() => {});
   await stopFxRec(page).then(r => { R.fx.build = r; });
   await page.waitForTimeout(150);
   R.fx.campfire = await ev(page, () => __island.fxStats.campfire);
@@ -347,6 +347,8 @@ async function runDesktop() {
   await waitFor(page, () => __island.placing && __island.placing.valid === true, 8000);
   await page.click('#btn-place-ok');
   await waitFor(page, () => __island.buildingTypes.includes('collector'), 8000);
+  // V0.7: 느린 프레임에서 완공 반짝임(buildSparkle)이 물 받기 콜백보다 늦게 겹치지 않도록 먼저 기다린다
+  await waitFor(page, () => __island.fxStats.counters.buildSparkle >= 2, 20000).catch(() => {});
   await page.waitForTimeout(700);
   const col = (await ev(page, () => __island.buildingsInfo)).find(b => b.type === 'collector');
   let colT = null;
@@ -359,6 +361,8 @@ async function runDesktop() {
   await ev(page, () => { __island.state.stats.stamina = 100; });
   await startFxRec(page);
   const swCol = await timedSwing(page);
+  // V0.7: 느린 프레임에서 스윙 완료 콜백(collectorDraw)을 기다린 뒤 스냅샷
+  await waitFor(page, () => __island.fxStats.last && __island.fxStats.last.kind === 'collectorDraw', 20000).catch(() => {});
   await page.waitForTimeout(250);
   const colRec = await stopFxRec(page);
   R.fx.collector = { swing: swCol.dur, rec: { last: colRec.last, active: colRec.maxActive, rings: colRec.maxRings }, counters: await ev(page, () => __island.fxStats.counters) };
@@ -372,6 +376,8 @@ async function runDesktop() {
   await waitFor(page, () => __island.placing && __island.placing.valid === true, 8000);
   await page.click('#btn-place-ok');
   await waitFor(page, () => __island.buildingTypes.includes('farm'), 8000);
+  // V0.7: 완공 반짝임이 텃밭 살펴보기(farmInspect) 이벤트를 덮어쓰지 않도록 먼저 기다린다
+  await waitFor(page, () => __island.fxStats.counters.buildSparkle >= 3, 20000).catch(() => {});
   await page.waitForTimeout(700);
   const farm = (await ev(page, () => __island.buildingsInfo)).find(b => b.type === 'farm');
   let farmT = null;
@@ -385,7 +391,7 @@ async function runDesktop() {
   await startFxRec(page);
   await timedSwing(page);
   // V0.7: 실시간 250ms 대기는 게임 시간 스윙 완료(0.26s)보다 짧을 수 있어 farmInspect 발생을 기다린다
-  await waitFor(page, () => __island.fxStats.last && __island.fxStats.last.kind === 'farmInspect', 8000).catch(() => {});
+  await waitFor(page, () => __island.fxStats.last && __island.fxStats.last.kind === 'farmInspect', 20000).catch(() => {});
   await page.waitForTimeout(250);
   const farmRec = await stopFxRec(page);
   ok('farm inspect: berry+leaf particles', (farmRec.last === 'farmInspect' || farmRec.kinds.includes('farmInspect')) && farmRec.maxActive >= 6, farmRec);
@@ -606,7 +612,7 @@ async function runMobile() {
   await waitFor(page, () => __island.buildingTypes.includes('campfire'), 8000);
   await page.waitForTimeout(250);
   await shoot(page, 'v05_mobile_build_dust.png');
-  await waitFor(page, () => __island.fxStats.counters.buildSparkle >= 1, 8000).catch(() => {});
+  await waitFor(page, () => __island.fxStats.counters.buildSparkle >= 1, 20000).catch(() => {});
   await page.waitForTimeout(150);
   M.buildRec = await stopFxRec(page);
   log('mobile build', JSON.stringify({ kinds: M.buildRec.kinds, active: M.buildRec.maxActive, rings: M.buildRec.maxRings }));
